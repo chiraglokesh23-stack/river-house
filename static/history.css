@@ -1,0 +1,76 @@
+/* Past hands panel. Colours and fonts come from the tokens in style.css. */
+#hands{overflow-anchor:none;overflow-x:hidden;color:var(--ink)}
+#hands [hidden]{display:none}
+#hands button{touch-action:manipulation}
+#hands :focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+
+.ph-filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+#hands .ph-filters button,#hands .ph-nav{
+  min-height:36px;padding:6px 10px;
+  border:2px solid var(--line);border-radius:999px;
+  background:var(--paper);color:var(--ink);box-shadow:none;
+  font:700 .82rem/1.2 var(--body);cursor:pointer;
+}
+#hands .ph-filters button:hover,#hands .ph-nav:hover:not(:disabled){border-color:var(--blue)}
+#hands .ph-filters button[aria-pressed="true"]{background:var(--sun);border-color:var(--sun);color:var(--dark)}
+#hands .ph-nav:disabled{opacity:.45;cursor:default}
+
+.ph-note{padding:20px 6px;text-align:center;color:var(--muted)}
+.ph-note p{margin:0 0 10px}
+
+.ph-list{display:grid;gap:10px}
+#hands .ph-row{
+  display:grid;gap:4px;justify-items:start;width:100%;min-width:0;padding:11px 13px;
+  border:2px solid transparent;border-radius:16px;
+  background:var(--soft);color:var(--ink);box-shadow:none;
+  font:600 .92rem/1.3 var(--body);text-align:left;cursor:pointer;
+}
+#hands .ph-row:hover{border-color:var(--blue)}
+.ph-top{display:flex;justify-content:space-between;gap:10px;width:100%}
+.ph-no{color:var(--muted);font-size:.82rem}
+.ph-game{margin-left:6px;padding:1px 8px;border-radius:999px;background:var(--blue);font-weight:800;color:var(--dark)}
+.ph-net{margin-left:auto;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ph-none{color:var(--muted);font-weight:600;font-size:.82rem}
+.ph-up{color:var(--good)}
+.ph-down{color:var(--bad)}
+.ph-win{font:600 1.02rem/1.3 var(--display);overflow-wrap:anywhere}
+.ph-made{color:var(--muted);font-size:.86rem}
+.ph-cards{display:flex;gap:4px;--w:30px}
+.ph-row .ph-cards{--w:25px;margin-top:3px}
+.ph-old{opacity:.5}
+
+.ph-bar{
+  position:sticky;top:-12px;z-index:1;
+  display:flex;gap:6px;margin:-12px -14px 10px;padding:12px 14px 10px;
+  background:var(--paper);border-bottom:2px solid var(--line);
+}
+.ph-bar .ph-nav:first-child{margin-right:auto}
+#hands .ph-title{margin:0;font:600 1.5rem/1.1 var(--display);outline:0}
+.ph-sub{margin:4px 0 0;color:var(--muted);font-size:.92rem}
+.ph-mine{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:10px;font-weight:700;font-size:.9rem}
+.ph-mine .ph-cards{--w:36px}
+
+.ph-street{margin-top:14px;padding:12px 13px;border-radius:16px;background:var(--soft)}
+.ph-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ph-head h4{margin:0;font:600 1.1rem/1.2 var(--display)}
+.ph-pot{padding:2px 10px;border-radius:999px;background:var(--sun);font-weight:800;font-size:.82rem;white-space:nowrap;color:var(--dark)}
+.ph-street>.ph-cards{margin-top:8px}
+.ph-acts{list-style:none;margin:8px 0 0;padding:0;font-size:.92rem;line-height:1.4}
+.ph-acts li{padding:3px 8px;margin:0 -8px;border-radius:8px;overflow-wrap:anywhere}
+.ph-acts .ph-me{background:var(--paper)}
+.ph-quiet{margin:8px 0 0;color:var(--muted);font-size:.86rem;overflow-wrap:anywhere}
+.ph-street>.ph-win{margin:8px 0 0}
+
+.ph-players{list-style:none;margin:10px 0 0;padding:0}
+.ph-players li{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:2px solid var(--line)}
+.ph-face{flex:none;display:grid;place-items:center;--w:26px}
+.ph-who{flex:1;min-width:0;line-height:1.25}
+.ph-name{font-weight:700;overflow-wrap:anywhere}
+.ph-who small{display:block;color:var(--muted);font-size:.8rem}
+.ph-button{display:inline-grid;place-items:center;width:19px;height:19px;margin-left:5px;border-radius:50%;background:var(--sun);font:800 .68rem/1 var(--body);vertical-align:1px;color:var(--dark)}
+.ph-players .ph-cards{--w:26px;flex:none;gap:3px}
+.ph-players .ph-net{min-width:3.2em;margin-left:0;text-align:right}
+
+/* Omaha: four cards go on their own line under the name */
+.ph-four li{flex-wrap:wrap}
+.ph-four .ph-cards{order:1;flex-basis:100%;padding-left:34px;--w:30px}

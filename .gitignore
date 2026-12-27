@@ -1,0 +1,10 @@
+# Accounts, PIN hashes, sign-ins, stats and open tables. Never upload these.
+*.db
+*.db-*
+*.db.*
+*.sqlite*
+
+__pycache__/
+*.pyc
+*.log
+.env

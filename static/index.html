@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#27495B">
+<title>River House</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Nunito:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/profile.css">
+<link rel="stylesheet" href="/history.css">
+</head>
+<body>
+
+<main id="lobby" hidden>
+  <section class="welcome">
+    <h1>River House</h1>
+    <p>Poker night with your friends. Hold'em or Omaha, up to nine players, play chips only.</p>
+    <svg class="scene" viewBox="0 0 480 290" aria-hidden="true">
+      <circle cx="396" cy="58" r="34" fill="#EBC46F"/>
+      <g fill="#DCE3DF"><ellipse cx="84" cy="58" rx="38" ry="13"/><ellipse cx="108" cy="47" rx="24" ry="15"/><ellipse cx="312" cy="34" rx="28" ry="10"/></g>
+      <ellipse cx="96" cy="252" rx="210" ry="96" fill="#6E9F84"/>
+      <ellipse cx="400" cy="254" rx="190" ry="78" fill="#578A78"/>
+      <g fill="#7A5630"><rect x="66" y="168" width="9" height="46"/><rect x="396" y="184" width="8" height="34"/></g>
+      <g fill="#33695F"><circle cx="70" cy="146" r="29"/><circle cx="96" cy="164" r="22"/><circle cx="400" cy="170" r="24"/></g>
+      <rect x="264" y="70" width="18" height="46" fill="#A35A49"/>
+      <rect x="158" y="128" width="142" height="90" fill="#EADFC9"/>
+      <path d="M140 133 L229 62 L318 133 Z" fill="#C97C69"/>
+      <circle cx="229" cy="106" r="11" fill="#EBC46F"/>
+      <rect x="214" y="164" width="30" height="54" rx="6" fill="#5F5490"/>
+      <circle cx="238" cy="192" r="2.500" fill="#EBC46F"/>
+      <g fill="#F4D68E" stroke="#B88B58" stroke-width="4"><rect x="172" y="153" width="27" height="27" rx="5"/><rect x="259" y="153" width="27" height="27" rx="5"/></g>
+      <g fill="#B88B58"><rect x="136" y="215" width="188" height="11" rx="5"/><rect x="152" y="224" width="9" height="28"/><rect x="299" y="224" width="9" height="28"/></g>
+      <path class="wave" d="M-40 242 q20 -12 40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 V290 H-40 Z" fill="#4B8AA3"/>
+      <g class="boat"><path d="M344 242 h68 l-13 19 h-42 z" fill="#C97C69"/><path d="M377 238 V194 l30 44 z" fill="#DCE3DF"/><path d="M372 238 V206 l-19 32 z" fill="#EBC46F"/></g>
+      <path class="wave slow" d="M-40 264 q20 -12 40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 V290 H-40 Z" fill="#346C86"/>
+    </svg>
+  </section>
+
+  <section class="forms">
+    <form id="signin" class="box" hidden>
+      <h2 id="signin-title">Take a seat</h2>
+      <label for="name">Name <input id="name" autocomplete="username" maxlength="16" required></label>
+      <label for="pin">PIN <input id="pin" type="password" autocomplete="current-password" minlength="4" maxlength="32" required></label>
+      <p class="note">New here? Make up a PIN of 4 or more characters. Use the same name and PIN next time to keep your stats. Don't reuse a bank PIN.</p>
+      <button class="main">Continue</button>
+    </form>
+
+    <div id="rooms" hidden>
+      <div class="hello"><span id="hello"></span>
+        <button type="button" class="link" id="my-stats">My stats</button>
+        <button type="button" class="link" id="signout">Sign out</button></div>
+      <button type="button" class="main" id="resume" hidden></button>
+      <form id="join" class="box">
+        <h2>Join a table</h2>
+        <div class="inline">
+          <label for="code">Table code <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="5" required></label>
+          <button class="call">Join</button>
+        </div>
+      </form>
+      <form id="create" class="box">
+        <h2>Host a table</h2>
+        <label for="room-name">Table name <input id="room-name" maxlength="30" value="Friday game" required></label>
+        <label for="variant">Game
+          <select id="variant"><option value="holdem" selected>Hold'em, no limit</option><option value="omaha">Omaha, pot limit (four cards, use two)</option></select></label>
+        <div class="pair">
+          <label for="sb">Small blind <input id="sb" type="number" inputmode="numeric" min="1" value="5" required></label>
+          <label for="bb">Big blind <input id="bb" type="number" inputmode="numeric" min="1" value="10" required></label>
+          <label for="buyin">Starting chips <input id="buyin" type="number" inputmode="numeric" min="10" value="1000" required></label>
+          <label for="limit">Time to act
+            <select id="limit"><option value="15">15 seconds</option><option value="30" selected>30 seconds</option><option value="60">60 seconds</option></select></label>
+        </div>
+        <button class="main">Open table</button>
+      </form>
+    </div>
+  </section>
+</main>
+
+<div id="game" hidden>
+  <header>
+    <div class="title"><strong id="table-name"></strong><span id="table-info"></span></div>
+    <button type="button" id="pause" hidden>Pause</button>
+    <button type="button" id="units" aria-pressed="false">Show BB</button>
+    <button type="button" id="sound" aria-pressed="true">Sound on</button>
+    <button type="button" class="call" id="invite" title="Share a link to this table">Invite</button>
+    <button type="button" id="menu" aria-expanded="false" aria-controls="side">Menu</button>
+  </header>
+
+  <div class="play">
+    <div id="stage">
+      <div class="cloth"></div>
+      <div id="centre"></div>
+      <div id="seats"></div>
+      <div id="confetti" aria-hidden="true"></div>
+    </div>
+    <div id="actions" aria-live="polite"></div>
+  </div>
+
+  <aside id="side">
+    <div class="sheet-top">
+      <button type="button" class="call" id="invite-2">Invite</button>
+      <button type="button" id="units-2">Show BB</button>
+      <button type="button" id="sound-2">Sound on</button>
+      <button type="button" id="sheet-close">Close</button>
+    </div>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" id="tab-talk" aria-controls="talk" aria-selected="true">Talk</button>
+      <button type="button" role="tab" id="tab-hands" aria-controls="hands" aria-selected="false">Hands</button>
+      <button type="button" role="tab" id="tab-chips" aria-controls="chips" aria-selected="false">Chips</button>
+      <button type="button" role="tab" id="tab-options" aria-controls="options" aria-selected="false">Table</button>
+    </div>
+    <div id="talk" role="tabpanel" aria-labelledby="tab-talk">
+      <div id="log" tabindex="0" aria-label="Hand log and chat"></div>
+      <form id="chat"><input id="chat-text" maxlength="140" autocomplete="off" aria-label="Message" placeholder="Say something"><button class="call">Send</button></form>
+    </div>
+    <div id="hands" role="tabpanel" aria-labelledby="tab-hands" hidden></div>
+    <div id="chips" role="tabpanel" aria-labelledby="tab-chips" hidden></div>
+    <div id="options" role="tabpanel" aria-labelledby="tab-options" hidden></div>
+  </aside>
+</div>
+
+<div id="offline" role="status" hidden>Connection lost. Trying again.</div>
+<div id="toast" role="status" hidden></div>
+<script src="/app.js"></script>
+<script src="/profile.js"></script>
+<script src="/history.js"></script>
+</body>
+</html>
