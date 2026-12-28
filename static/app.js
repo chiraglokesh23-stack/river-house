@@ -1,6 +1,6 @@
 'use strict';
 
-/* ---------- helpers (profile.js and history.js use h, api, $, num, card, avatar and pct) ---------- */
+/* ---------- helpers (profile.js and history.js use h, api, $, num, card and pct) ---------- */
 
 const $ = id => document.getElementById(id);
 const num = n => Number(n).toLocaleString('en-US');
@@ -75,38 +75,7 @@ function card(c, extra = '') {
   if (c === '?') return h('div', { class:'card back', role:'img', 'aria-label':'Hidden card' });
   const [r, s] = c;
   return h('div', { class:`card ${s} ${extra}`, role:'img', 'aria-label':`${RANK_NAME[r] || r} of ${SUIT_NAME[s]}` },
-    RANK[r] || r, h('span', null, SUIT[s] + '\uFE0E'));
-}
-
-/* ---------- animal avatars ---------- */
-
-const ANIMALS = [
-  ['🦊', '#ffd2a8'], ['🐼', '#d8e4f2'], ['🐸', '#c4efb0'], ['🦉', '#ecd6b8'], ['🐙', '#ffc4d6'],
-  ['🦁', '#ffe08a'], ['🐨', '#cfdcf0'], ['🐯', '#ffd08a'], ['🐵', '#f3d3b4'], ['🐰', '#fbd3ea'],
-  ['🦄', '#e6d2ff'], ['🐳', '#b4e4ff'], ['🐷', '#ffc9cf'], ['🐢', '#bfead0'], ['🐝', '#fff0a0'],
-  ['🐧', '#c9e6f5'], ['🐶', '#f6dcc0'], ['🐱', '#ffe3b0'], ['🐻', '#e9cdb0'], ['🦋', '#c8dcff']
-];
-const favourite = pid => [...pid].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % ANIMALS.length;
-let animalOf = new Map();
-
-// The ledger only ever grows, so going through it in order gives everyone the same answer all night.
-function assignAnimals(ledger) {
-  if (animalOf.size === ledger.length && ledger.every(x => animalOf.has(x.pid))) return;
-  animalOf = new Map();
-  const taken = new Set();
-  for (const { pid } of ledger) {
-    let n = favourite(pid);
-    while (taken.has(n) && taken.size < ANIMALS.length) n = (n + 1) % ANIMALS.length;
-    taken.add(n);
-    animalOf.set(pid, n);
-  }
-}
-
-function avatar(pid) {
-  const [animal, tint] = ANIMALS[animalOf.get(pid) ?? favourite(pid)];
-  const el = h('span', { class:'avatar', 'aria-hidden':'true', text:animal });
-  el.style.setProperty('--tint', tint);
-  return el;
+    h('b', null, RANK[r] || r), h('span', { class:'pip', text:SUIT[s] + '\uFE0E' }), h('span', { class:'art', text:SUIT[s] + '\uFE0E' }));
 }
 
 /* ---------- lobby ---------- */
@@ -272,18 +241,16 @@ const nameAt = (s, i) => s.seats.find(x => x.i === i)?.name ?? 'A player';
 function render(s) {
   state = s;
   deadline = s.left === null || s.paused ? null : performance.now() + s.left * 1000;
-  assignAnimals(s.ledger);
   const planned = playAhead(s);
-  $('table-name').textContent = s.name;
-  const game = { holdem:"Hold'em · ", omaha:'Omaha, pot limit · ' }[s.game] || '';
-  $('table-info').textContent = `Table ${s.code} · ${game}Blinds ${num(s.sb)}/${num(s.bb)}` + (s.hand_no ? ` · Hand ${s.hand_no}` : '');
+  $('table-code').textContent = s.code;
   $('pause').hidden = s.paused === undefined || s.host !== me.id || !(s.running || s.paused);
-  $('pause').textContent = s.paused ? 'Resume' : 'Pause';
+  name($('pause'), s.paused ? 'Resume' : 'Pause');
   $('pause').classList.toggle('main', !!s.paused);
   $('game').classList.toggle('is-paused', !!s.paused);
   drawCentre(s);
   drawSeats(s);
   drawActions(s);
+  drawOdds(s);
   drawLog(s);
   drawChips(s);
   drawOptions(s);
@@ -322,13 +289,15 @@ function drawCentre(s) {
   const lines = !s.result ? [] : s.result.pots.map((p, i) => {
     const who = p.winners.map(w => nameAt(s, w)).join(' and ');
     const pot = s.result.pots.length === 1 ? '' : i ? `Side pot ${i}: ` : 'Main pot: ';
-    return h('div', null, `${pot}${who} ${p.winners.length > 1 ? 'split' : 'wins'} ${amt(p.amount)}${p.hand ? ', ' + p.hand.toLowerCase() : ''}`);
+    return h('div', null, pot, h('b', { text:who }), p.winners.length > 1 ? ' split ' : ' wins ', h('b', { class:'sum', text:amt(p.amount) }),
+      p.hand && h('span', { class:'with', text:` with ${p.hand.toLowerCase()}` }));
   });
+  // One line above the board, whatever is going on, so the middle never outgrows the space between the seats
   $('centre').replaceChildren(
-    h('div', { class:'pot' }, h('span', { class:'chip' }), `Pot ${amt(s.pot)}`),
-    h('div', { class:'board' }, cards),
-    s.paused ? h('div', { class:'halt', text:PAUSED }) : '',
-    h('div', { class:'result' }, lines));
+    h('div', { class:'line' },
+      lines.length ? h('div', { class:'result' }, lines) : h('div', { class:'pot', text:`Pot ${amt(s.pot)}` }),
+      s.paused && h('div', { class:'halt', text:'Paused' })),
+    h('div', { class:'board' }, cards));
 }
 
 // Left-hand seats as [x, y] percentages for crowded tables, going clockwise from me.
@@ -391,7 +360,7 @@ function drawSeat(s, p, turn, narrow, [x, y]) {
     h('div', { class:'does' },
       s.button === p.i && s.phase !== 'waiting' && h('i', { class:'d', title:'Dealer button', text:'D' }),
       p.won ? h('i', { class:'won', text:`+${amt(p.won, narrow)}` }) : p.last && !done && lastMove(p, narrow)),
-    h('div', { class:p.cards.length === 4 ? 'hole four' : 'hole' }, avatar(p.pid), p.folded && !isMe && !p.shown ? []
+    h('div', { class:p.cards.length === 4 ? 'hole four' : 'hole' }, p.folded && !isMe && !p.shown ? []
       : highFirst(p.cards).map(c => card(c, done && p.won && four && p.best.includes(c) ? 'used' : ''))),
     h('button', { type:'button', class:'plate', 'data-key':p.pid, 'aria-label':`${p.name}, ${num(p.stack)} chips. Open stats`, onclick:() => Profile.open(p.pid, s.code, state.game) },
       h('b', { text:p.name }),
@@ -441,13 +410,12 @@ function celebrate(s) {
   if (s.phase !== 'done' || cheered === s.hand_no) return;
   cheered = s.hand_no;
   if (!$('confetti') || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const colours = ['#ff6b5e', '#ffcf3f', '#5cc3ff', '#7ed68b', '#ff9ec4'];
+  const colours = ['#7CFF5B', '#58B544', '#3C8A2D', '#8FCB3E'];
   for (const p of s.seats.filter(x => x.won)) {
     const from = seats.get(p.pid).node.style;
     for (let n = 0; n < 20; n++) {
-      const bit = h('i'), angle = Math.random() * 2 * Math.PI, far = 40 + Math.random() * 90;
-      Object.assign(bit.style, { position:'absolute', left:from.left, top:from.top, width:'8px', height:'12px',
-        borderRadius:'2px', background:colours[n % colours.length], pointerEvents:'none' });
+      const bit = h('i', { text:'$+*#1'[n % 5] }), angle = Math.random() * 2 * Math.PI, far = 40 + Math.random() * 90;
+      Object.assign(bit.style, { left:from.left, top:from.top, color:colours[n % colours.length] });
       $('confetti').append(bit);
       const x = Math.cos(angle) * far, y = Math.sin(angle) * far - 40;
       bit.animate([
@@ -507,6 +475,58 @@ function planButtons(s) {
     price ? choice('call', `Call ${all ? 'all in ' : ''}${amt(price)}`) : choice('check', 'Check'));
 }
 
+/* ---------- equity and pot odds ---------- */
+
+let oddsOn = store.get('rh.odds') !== 'off', oddsWorker = null, oddsKey = '', equity = null;
+
+// Works out my equity in the background, once for each new set of cards or opponents.
+function askEquity(s, hole, rivals) {
+  const key = JSON.stringify([s.game, s.hand_no, hole, s.board, rivals]);
+  if (key === oddsKey) return;
+  oddsKey = key;
+  equity = null;
+  if (!oddsWorker) {
+    oddsWorker = new Worker('/odds.js');
+    oddsWorker.onmessage = ({ data }) => {
+      if (data.key !== oddsKey) return;
+      equity = data.equity;
+      if (state) drawOdds(state);
+    };
+  }
+  oddsWorker.postMessage({ key, game:s.game, hole, board:s.board, rivals });
+}
+
+// What a call costs and what it can win. A short stack can only win its own amount from each player.
+function potOdds(s) {
+  const p = mine(s), price = s.legal ? s.legal.to_call : owed(s);
+  if (price <= 0) return null;
+  const most = p.committed + price;
+  const pot = s.seats.reduce((sum, x) => sum + Math.min(x.committed, most), 0);
+  return { price, pot, need:price / (pot + price) };
+}
+
+const percent = x => x > 0 && x < .01 ? '<1%' : x < 1 && x > .99 ? '>99%' : Math.round(x * 100) + '%';
+
+function drawOdds(s) {
+  const box = $('odds'), p = mine(s);
+  box.hidden = !oddsOn;
+  if (!oddsOn) return;
+  const rivals = s.seats.filter(x => x !== p && x.in_hand && !x.folded).length;
+  if (!p.in_hand || p.folded || !rivals || (s.phase !== 'betting' && s.phase !== 'runout'))
+    return box.replaceChildren(h('span', { class:'quiet', text:'Odds show here while you are in a hand' }));
+  askEquity(s, p.cards, rivals);
+  const odds = s.phase === 'betting' && p.stack > 0 ? potOdds(s) : null, known = equity !== null;
+  const good = odds && known && equity >= odds.need;
+  const item = (name, value, tone, title) => h('span', { title }, name + ' ', h('b', { class:tone, text:value }));
+  box.replaceChildren(
+    item('Equity', known ? percent(equity) : '…', odds && known ? good ? 'up' : 'down' : '',
+      `Your average share of the pot against ${rivals} random ${rivals === 1 ? 'hand' : 'hands'}`),
+    ...(odds ? [
+      item('Pot odds', percent(odds.need), '', `Call ${amt(odds.price)} to win ${amt(odds.pot)}. Calling breaks even when your equity is ${percent(odds.need)}`),
+      known && h('b', { class:good ? 'up' : 'down', text:good ? 'Good price' : 'Bad price' })
+    ].filter(Boolean) : [h('span', { class:'quiet', text:p.stack ? 'Nothing to call' : 'All in' })]));
+}
+
 /* ---------- my decisions ---------- */
 
 function drawActions(s) {
@@ -553,8 +573,6 @@ function drawWaiting(s, p, plan, box) {
   if (p.stack === 0 && !inPlay && !p.topup && !p.extra)
     buttons.push(h('button', { class:'main', onclick:() => send('topup') }, `Buy ${num(s.buyin)} more chips`));
   if (s.phase === 'done' && p.in_hand && !p.shown) buttons.push(h('button', { onclick:() => send('show') }, 'Show my cards'));
-
-  if (s.paused && s.host === me.id) buttons.unshift(h('button', { class:'main', onclick:() => send('pause', { on:false }) }, 'Resume the game'));
 
   let text = '';
   if (s.paused) text = stopped(s);
@@ -608,20 +626,33 @@ function decision(s, r) {
     const box = h('input', { type:'number', inputmode:'numeric', min:r.min, max:r.max, value:r.min, title:'Shortcut: R, then Enter to bet', 'aria-label':'Amount to bet' });
     const slide = h('input', { type:'range', min:r.min, max:r.max, value:r.min, 'aria-label':'Bet size' });
     const amount = () => Math.max(r.min, Math.min(r.max, Math.round(Number(box.value) || r.min)));
+    const ofPot = f => r.current + f * (r.pot + r.to_call), simple = r.min >= r.max;     // simple: only one size is possible
     let armedAt = 0;                  // when the first of two all-in taps came
+    let openAt = simple ? -1000 : null;        // when the box opened, or null while it is shut
     const relabel = () => {
       const n = amount();
       armedAt = 0;
       go.classList.remove('armed');
-      go.textContent = n >= allIn ? `All in ${amt(allIn)}` : `${r.current ? 'Raise to' : 'Bet'} ${amt(n)}`;
+      const pots = (n - r.current) / (r.pot + r.to_call);
+      share.textContent = potLimit ? `${Math.round(100 * pots)}% of pot` : `${+pots.toFixed(pots < 10 ? 2 : 0)}x pot`;
+      go.textContent = openAt === null ? (r.current ? 'Raise' : 'Bet') : n >= allIn ? `All in ${amt(allIn)}` : `${r.current ? 'Raise to' : 'Bet'} ${amt(n)}`;
     };
     const set = n => {
       box.value = n;
       box.value = slide.value = amount();
       relabel();
     };
+    const toggle = on => {
+      openAt = on ? performance.now() : null;
+      sizes.hidden = !on;
+      go.setAttribute('aria-expanded', on);
+      relabel();
+    };
+    // The first press opens the box, and the next one makes the bet.
     const raise = () => {
       if (state.paused) return;
+      if (openAt === null) return toggle(true);
+      if (performance.now() - openAt < 350) return;
       if (amount() < allIn) return choose('raise', amount());
       if (armedAt) {                  // a double tap or a held key is not a second decision
         if (performance.now() - armedAt > 350) choose('raise', allIn);
@@ -639,19 +670,33 @@ function decision(s, r) {
     box.addEventListener('input', () => { slide.value = amount(); relabel(); });
     box.addEventListener('change', () => { if (Number(box.value) !== amount()) set(amount()); });
     box.addEventListener('keydown', e => {
-      if (e.key === 'Escape') box.blur();
       if (e.key !== 'Enter') return;
       e.preventDefault();
       if (!e.repeat) raise();
     });
+    const share = h('span', { class:'share' });
+    const preset = (name, n, props) => h('button', { type:'button', onclick:() => set(typeof n === 'function' ? n() : n), ...props }, name);
+    // A size below the smallest raise or above the largest is switched off. The class keeps it off after a pause.
+    const part = (name, n) => preset(name, n, Math.round(n) < r.min || Math.round(n) > r.max ? { class:'free', disabled:true } : {});
+    const sizes = h('div', { class:'raise-box', hidden:true, role:'group', 'aria-label':'How much to bet' },
+      h('div', { class:'raise-top' },       // the box covers my seat, so it shows my cards itself
+        h('div', { class:'raise-cards' }, highFirst(mine(s).cards).map(c => card(c))),
+        h('span', null, r.current ? 'Raise to' : 'Bet'),
+        h('button', { type:'button', 'aria-label':'Close', onclick() { toggle(false); go.focus(); } }, '×')),
+      h('div', { class:'raise-amount' },
+        preset('−', () => amount() - s.bb, { 'aria-label':'One big blind less' }), box,
+        preset('+', () => amount() + s.bb, { 'aria-label':'One big blind more' })),
+      share, slide,
+      h('div', { class:'raise-parts' },
+        ...(potLimit ? [part('33%', ofPot(.33)), part('50%', ofPot(.5)), part('75%', ofPot(.75)), part('100%', r.max)]
+          : [1, 2, 3, 4].map(n => part(`${n}x pot`, ofPot(n)))),
+        r.max >= allIn && preset('All in', allIn)));
+    sizes.addEventListener('keydown', e => { if (e.key === 'Escape') { toggle(false); go.focus(); } });
     relabel();
-    const ofPot = f => r.current + f * (r.pot + r.to_call);
-    const preset = (name, n, props) => h('button', { onclick:() => set(typeof n === 'function' ? n() : n), ...props }, name);
-    if (r.min < r.max) rows.push(h('div', { class:'raise-row' }, slide,
-      preset('−', () => amount() - s.bb, { class:'step', 'aria-label':'One big blind less' }), box,
-      preset('+', () => amount() + s.bb, { class:'step', 'aria-label':'One big blind more' }),
-      preset('½ pot', ofPot(.5)), preset('¾ pot', ofPot(.75)), preset('Pot', potLimit ? r.max : ofPot(1)),
-      r.max >= allIn && preset('All in', allIn)));
+    if (!simple) {
+      go.setAttribute('aria-expanded', 'false');
+      rows.push(sizes);
+    }
     buttons.push(go);
   }
   return [...rows, h('div', { class:'choices' }, buttons)];
@@ -660,11 +705,15 @@ function decision(s, r) {
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || !state) return;
   if (e.target.closest?.('input,select,textarea') || document.querySelector('dialog[open]')) return;
-  const find = { f:'.choices .fold', c:'.choices .call', r:'.raise-row input[type=number]' }[e.key.toLowerCase()];
+  const find = { f:'.choices .fold', c:'.choices .call', r:'.raise-box' }[e.key.toLowerCase()];
   const el = find && $('actions').querySelector(find);
   if (!el) return;
   e.preventDefault();
-  if (el.tagName === 'INPUT') { el.focus(); el.select(); } else el.click();
+  if (!el.matches('.raise-box')) return el.click();
+  if (el.hidden) $('actions').querySelector('.choices .main').click();
+  const box = el.querySelector('input[type=number]');
+  box.focus();
+  box.select();
 });
 
 /* ---------- side panel ---------- */
@@ -689,8 +738,7 @@ function drawLog(s) {
   const log = $('log'), atEnd = first || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   log.append(...added.map(x => {
     if (!x.chat) return h('p', null, x.who && h('b', { text:x.who + ' ' }), x.who ? suits(did(x.text)) : suits(x.text));
-    const pid = s.ledger.find(p => p.name === x.who)?.pid;
-    return h('p', { class:'chat' }, pid && avatar(pid), h('b', { text:x.who + ': ' }), h('span', { class:'said', text:x.text }));
+    return h('p', { class:'chat' }, h('b', { text:x.who + ': ' }), h('span', { class:'said', text:x.text }));
   }));
   while (log.children.length > s.log.length) log.firstChild.remove();
   if (atEnd) log.scrollTop = log.scrollHeight;
@@ -718,7 +766,7 @@ function drawChips(s) {
   refill($('chips'), h('table', null,
     h('thead', null, h('tr', null, ['Player', 'Bought', 'Has', 'Net'].map(t => h('th', { scope:'col', text:t })))),
     h('tbody', null, rows.map(x => h('tr', null,
-      h('td', null, avatar(x.pid), h('button', { type:'button', class:'link', 'data-key':x.pid, onclick:() => Profile.open(x.pid, s.code, state.game) }, x.name), x.here ? '' : ' (left)'),
+      h('td', null, h('button', { type:'button', class:'link', 'data-key':x.pid, onclick:() => Profile.open(x.pid, s.code, state.game) }, x.name), x.here ? '' : ' (left)'),
       h('td', { text:num(x.bought) }), h('td', { text:num(x.chips) }),
       h('td', { class:x.net > 0 ? 'up' : x.net < 0 ? 'down' : '', text:(x.net > 0 ? '+' : '') + num(x.net) }))))));
 }
@@ -727,14 +775,22 @@ function drawChips(s) {
 function drawOptions(s) {
   const p = mine(s), host = s.host === me.id, kind = [s.code, host, !!s.can_give, !!s.game].join();
   if (panel?.kind !== kind) {
-    panel = { kind, sit:h('button', { onclick:() => send('sit', { out:!mine(state).sitout }) }), topup:h('button', { onclick:() => send('topup') }) };
+    panel = { kind, sit:h('button', { onclick:() => send('sit', { out:!mine(state).sitout }) }), topup:h('button', { onclick:() => send('topup') }),
+      odds:h('button', { onclick() {
+        oddsOn = !oddsOn;
+        store.set('rh.odds', oddsOn ? null : 'off');
+        drawOdds(state);
+        drawOptions(state);
+      } }) };
     $('options').replaceChildren(
-      h('h3', { text:'You' }), panel.sit, panel.topup,
+      h('h3', { text:'You' }), panel.sit, panel.topup, panel.odds,
+      h('p', { class:'note', text:'Equity is measured against random hands. Players who bet usually hold better than that, so treat it as a best case.' }),
       h('button', { class:'fold', onclick:leave }, 'Leave table'),
-      matchMedia('(pointer: fine)').matches ? h('p', { class:'note', text:'Keys on your turn: F folds, C checks or calls, R picks an amount and Enter bets it.' }) : '',
+      matchMedia('(pointer: fine)').matches ? h('p', { class:'note', text:'Keys on your turn: F folds, C checks or calls, R opens the raise box and Enter bets.' }) : '',
       ...(host ? hostTools(s) : []));
   }
   panel.sit.textContent = p.sitout ? "I'm back" : 'Sit out from the next hand';
+  panel.odds.textContent = oddsOn ? 'Hide equity and pot odds' : 'Show equity and pot odds';
   panel.topup.disabled = p.topup || !!p.extra || p.stack >= s.buyin;
   panel.topup.textContent = p.topup || p.extra ? 'Chips on the way' : p.stack >= s.buyin ? 'No top-up needed' : `Top up to ${num(s.buyin)}`;
   if (!host) return;
@@ -757,7 +813,7 @@ function drawOptions(s) {
   const others = s.seats.filter(x => x.pid !== me.id), players = JSON.stringify(others.map(x => [x.pid, x.name]));
   if (players !== panel.players) {
     panel.players = players;
-    refill(panel.rows, ...(others.length ? others.map(x => h('div', { class:'row' }, avatar(x.pid), h('span', { text:x.name }),
+    refill(panel.rows, ...(others.length ? others.map(x => h('div', { class:'row' }, h('span', { text:x.name }),
       h('button', { 'data-key':x.pid, onclick:() => confirm(`Remove ${x.name} from the table?`) && send('kick', { target:x.pid }) }, 'Remove')))
       : [h('p', { class:'note', text:'Nobody else is here yet. Invite some friends.' })]));
   }
@@ -802,7 +858,8 @@ function giveForm(s) {
 
 async function leave() {
   const p = mine(state);
-  if (state.phase === 'betting' && p.in_hand && !p.folded && !confirm('Leave now and give up this hand?')) return;
+  const inHand = state.phase === 'betting' && p.in_hand && !p.folded;
+  if (!confirm(inHand ? 'Leave now and give up this hand?' : 'Leave this table? Your chips are kept if you come back.')) return;
   if (!await send('leave')) return;
   history.pushState(null, '', '/');
   showLobby();
@@ -838,6 +895,11 @@ for (const name of TABS) {
   });
 }
 
+// The buttons at the top are icons, so their names live in the tooltip and the screen reader label
+function name(button, text) {
+  if (button.title !== text) { button.title = text; button.setAttribute('aria-label', text); }
+}
+
 function openSheet(on) {
   $('game').classList.toggle('sheet', on);
   $('menu').setAttribute('aria-expanded', on);
@@ -847,17 +909,16 @@ function openSheet(on) {
 function hidePanel(on) {
   $('game').classList.toggle('wide', on);
   store.set('rh.panel', on ? 'hidden' : null);
-  $('menu').firstChild.data = on ? 'Show panel' : 'Hide panel';
+  name($('menu'), innerWidth <= 860 ? 'Menu' : on ? 'Show panel' : 'Hide panel');
   if (!on && !$('talk').hidden) openTab('talk');
 }
 $('menu').onclick = () => innerWidth <= 860 ? openSheet(!$('game').classList.contains('sheet')) : hidePanel(!$('game').classList.contains('wide'));
 hidePanel(store.get('rh.panel') === 'hidden');
 
 function drawUnits() {
-  for (const id of ['units', 'units-2']) {
-    $(id).textContent = inBB ? 'Show chips' : 'Show BB';
-    $(id).setAttribute('aria-pressed', inBB);
-  }
+  name($('units'), inBB ? 'Show chips' : 'Show big blinds');
+  $('units').classList.toggle('lit', inBB);
+  $('units-2').textContent = inBB ? 'Show chips' : 'Show BB';
 }
 $('units').onclick = $('units-2').onclick = () => {
   inBB = !inBB;
@@ -869,9 +930,11 @@ $('units').onclick = $('units-2').onclick = () => {
   drawCentre(state);
   drawSeats(state);
   drawActions(state);
+  drawOdds(state);
 };
 drawUnits();
 $('sheet-close').onclick = () => { openSheet(false); $('menu').focus(); };
+$('leave').onclick = $('leave-2').onclick = leave;
 $('invite-2').onclick = () => $('invite').click();
 $('sound-2').onclick = () => $('sound').click();
 addEventListener('keydown', e => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) openSheet(false); });
@@ -881,7 +944,7 @@ $('pause').onclick = () => send('pause', { on:!state.paused });
 $('invite').onclick = async () => {
   const link = `${location.origin}/t/${state.code}`;
   if (/^(localhost|127\.)/.test(location.hostname))
-    toast('This link only works on this computer. Use start-online.bat to get a link friends can open.', 7000);
+    toast('This link only works on this computer. Run start-online to get a link friends can open.', 7000);
   else if (navigator.share && matchMedia('(pointer: coarse)').matches) {
     try { return await navigator.share({ title:'River House', text:`Join my poker table, ${state.name}`, url:link }); }
     catch (e) { if (e.name === 'AbortError') return; }
@@ -896,8 +959,8 @@ $('invite').onclick = async () => {
 
 let audio, soundOn = store.get('rh.sound') !== 'off';
 function drawSound() {
-  $('sound').textContent = $('sound-2').textContent = soundOn ? 'Sound on' : 'Sound off';
-  $('sound').setAttribute('aria-pressed', soundOn);
+  name($('sound'), $('sound-2').textContent = soundOn ? 'Sound on' : 'Sound off');
+  $('sound').classList.toggle('muted', !soundOn);
 }
 $('sound').onclick = () => {
   soundOn = !soundOn;

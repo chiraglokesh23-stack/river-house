@@ -31,6 +31,7 @@ STATIC = {
     '/icon.svg': ('icon.svg', 'image/svg+xml'),
     '/style.css': ('style.css', 'text/css; charset=utf-8'),
     '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
+    '/odds.js': ('odds.js', 'text/javascript; charset=utf-8'),
     '/profile.css': ('profile.css', 'text/css; charset=utf-8'),
     '/profile.js': ('profile.js', 'text/javascript; charset=utf-8'),
     '/history.css': ('history.css', 'text/css; charset=utf-8'),
@@ -582,6 +583,10 @@ def lan_address():
 
 
 def main():
+    if sys.version_info < (3, 10) or not hasattr(hashlib, 'scrypt'):    # sign-in needs scrypt
+        sys.exit(f'River House needs Python 3.10 or newer, and this is {sys.version.split()[0]}. '
+                 'Get a newer one from https://www.python.org/downloads/ (or on a Mac: brew install python@3.12, '
+                 'then run python3.12 server.py).')
     options = argparse.ArgumentParser(description='River House poker server')
     options.add_argument('--lan', action='store_true', help='let devices on your network connect')
     options.add_argument('--port', type=int, help='port to use (3000 if not given)')

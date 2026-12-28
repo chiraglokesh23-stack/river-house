@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#27495B">
+<meta name="theme-color" content="#000000">
 <title>River House</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Nunito:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inconsolata:wght@400;700&display=swap">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/profile.css">
 <link rel="stylesheet" href="/history.css">
@@ -17,27 +17,20 @@
 
 <main id="lobby" hidden>
   <section class="welcome">
-    <h1>River House</h1>
+    <h1>river-house</h1>
     <p>Poker night with your friends. Hold'em or Omaha, up to nine players, play chips only.</p>
-    <svg class="scene" viewBox="0 0 480 290" aria-hidden="true">
-      <circle cx="396" cy="58" r="34" fill="#EBC46F"/>
-      <g fill="#DCE3DF"><ellipse cx="84" cy="58" rx="38" ry="13"/><ellipse cx="108" cy="47" rx="24" ry="15"/><ellipse cx="312" cy="34" rx="28" ry="10"/></g>
-      <ellipse cx="96" cy="252" rx="210" ry="96" fill="#6E9F84"/>
-      <ellipse cx="400" cy="254" rx="190" ry="78" fill="#578A78"/>
-      <g fill="#7A5630"><rect x="66" y="168" width="9" height="46"/><rect x="396" y="184" width="8" height="34"/></g>
-      <g fill="#33695F"><circle cx="70" cy="146" r="29"/><circle cx="96" cy="164" r="22"/><circle cx="400" cy="170" r="24"/></g>
-      <rect x="264" y="70" width="18" height="46" fill="#A35A49"/>
-      <rect x="158" y="128" width="142" height="90" fill="#EADFC9"/>
-      <path d="M140 133 L229 62 L318 133 Z" fill="#C97C69"/>
-      <circle cx="229" cy="106" r="11" fill="#EBC46F"/>
-      <rect x="214" y="164" width="30" height="54" rx="6" fill="#5F5490"/>
-      <circle cx="238" cy="192" r="2.500" fill="#EBC46F"/>
-      <g fill="#F4D68E" stroke="#B88B58" stroke-width="4"><rect x="172" y="153" width="27" height="27" rx="5"/><rect x="259" y="153" width="27" height="27" rx="5"/></g>
-      <g fill="#B88B58"><rect x="136" y="215" width="188" height="11" rx="5"/><rect x="152" y="224" width="9" height="28"/><rect x="299" y="224" width="9" height="28"/></g>
-      <path class="wave" d="M-40 242 q20 -12 40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 V290 H-40 Z" fill="#4B8AA3"/>
-      <g class="boat"><path d="M344 242 h68 l-13 19 h-42 z" fill="#C97C69"/><path d="M377 238 V194 l30 44 z" fill="#DCE3DF"/><path d="M372 238 V206 l-19 32 z" fill="#EBC46F"/></g>
-      <path class="wave slow" d="M-40 264 q20 -12 40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 V290 H-40 Z" fill="#346C86"/>
-    </svg>
+    <pre class="scene" aria-hidden="true">
+                 ___
+       .        |   |          *          .
+           _____|   |_____
+    *     /               \         .
+         /_________________\                 *
+         |  ___   _   ___  |         <span class="boat">|\</span>
+   ^     | |<b>###</b>| | | |<b>###</b>| |    ^    <span class="boat">| \</span>
+  /|\    | |<b>###</b>| |.| |<b>###</b>| |   /|\   <span class="boat">|__\</span>
+  /|\    |_______|_|_______|   /|\ <span class="boat">__|_____</span>
+___|____/                   \___|__<span class="boat">\______/</span>
+<span class="wave slow">`-._.-~~`-._.-~~`-._.-~~`-._.-~~`-._.-~~`-._.-~~`-._.-~~`-._.-~~`-._.-~~</span><span class="wave">~-.__.-'~-.__.-'~-.__.-'~-.__.-'~-.__.-'~-.__.-'~-.__.-'~-.__.-'~-.__.-'</span></pre>
   </section>
 
   <section class="forms">
@@ -81,12 +74,13 @@
 
 <div id="game" hidden>
   <header>
-    <div class="title"><strong id="table-name"></strong><span id="table-info"></span></div>
-    <button type="button" id="pause" hidden>Pause</button>
-    <button type="button" id="units" aria-pressed="false">Show BB</button>
-    <button type="button" id="sound" aria-pressed="true">Sound on</button>
-    <button type="button" class="call" id="invite" title="Share a link to this table">Invite</button>
-    <button type="button" id="menu" aria-expanded="false" aria-controls="side">Menu</button>
+    <strong class="title" id="table-code" title="Table code"></strong>
+    <button type="button" id="pause" title="Pause" aria-label="Pause" hidden><svg class="off" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg><svg class="on" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg></button>
+    <button type="button" id="units" title="Show big blinds" aria-label="Show big blinds">BB</button>
+    <button type="button" id="sound" title="Sound on" aria-label="Sound on"><svg class="on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h4l5 4.5V5L8 9.5zM16.5 9a4.5 4.5 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/></svg><svg class="off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h4l5 4.5V5L8 9.5zM16.5 9.5l5 5M21.5 9.5l-5 5"/></svg></button>
+    <button type="button" class="call" id="invite" title="Invite: copy a link to this table" aria-label="Invite"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 20.5c0-4 3-6.5 7-6.5s7 2.5 7 6.5M19 7.5v6M16 10.5h6"/></svg></button>
+    <button type="button" id="menu" title="Menu" aria-label="Menu" aria-expanded="false" aria-controls="side"><svg class="wide-only" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4.5h18v15H3zM15 4.5v15"/></svg><svg class="phone-only" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h16"/></svg></button>
+    <button type="button" class="fold" id="leave" title="Leave the table" aria-label="Leave the table"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H5v16h9M10 12h11M17 8l4 4-4 4"/></svg></button>
   </header>
 
   <div class="play">
@@ -96,6 +90,7 @@
       <div id="seats"></div>
       <div id="confetti" aria-hidden="true"></div>
     </div>
+    <div id="odds" hidden></div>
     <div id="actions" aria-live="polite"></div>
   </div>
 
@@ -104,6 +99,7 @@
       <button type="button" class="call" id="invite-2">Invite</button>
       <button type="button" id="units-2">Show BB</button>
       <button type="button" id="sound-2">Sound on</button>
+      <button type="button" class="fold" id="leave-2">Leave</button>
       <button type="button" id="sheet-close">Close</button>
     </div>
     <div class="tabs" role="tablist">

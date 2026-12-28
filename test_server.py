@@ -322,7 +322,7 @@ class Live(RealServer, unittest.TestCase):
     def test_pages(self):
         for path in ('/server.py', '/riverhouse.db', '/static/app.js', '/../server.py', '/%2e%2e/server.py', '/t/a/b'):
             self.assertEqual(self.raw('GET', path)[0], 404, path)
-        for path in ('/', '/t/ABCDE', '/style.css', '/app.js', '/profile.css', '/profile.js', '/history.css',
+        for path in ('/', '/t/ABCDE', '/style.css', '/app.js', '/odds.js', '/profile.css', '/profile.js', '/history.css',
                      '/history.js'):
             status, text, h = self.raw('GET', path)
             name = path[1:] if '.' in path else 'index.html'
