@@ -15,7 +15,10 @@ MAX_SEATS = 9
 STREETS = ['Preflop', 'Flop', 'Turn', 'River']
 GAMES = {'holdem': "no-limit hold'em", 'omaha': 'pot-limit Omaha'}
 OFFLINE_AFTER = 35      # seconds without hearing from a player's browser
+VOTE_SECONDS = 12       # to choose how many times to run an all-in
+TIMES = {1: 'once', 2: 'twice', 3: 'three times'}
 COME_BACK = 15          # seconds to wait for the others after a restart
+BOTS = {'solver': 'Solver', 'rock': 'Rock', 'caller': 'Caller', 'maniac': 'Maniac'}     # style -> name
 
 
 class GameError(Exception):
@@ -97,6 +100,7 @@ class Seat:
         self.i, self.pid, self.name, self.stack = i, pid, name, stack
         self.sitout = self.away = self.leaving = self.topup = False
         self.timeouts = self.extra = 0      # extra: chips from the host, due next hand
+        self.bot = None                     # a style from BOTS, for a seat the server plays
         self.seen, self.online = 0, True
         self.clear()
 
@@ -104,7 +108,7 @@ class Seat:
         self.in_hand = self.folded = self.shown = self.acted = self.checked = False
         self.cards, self.best = [], []
         self.bet = self.committed = self.acted_bet = self.won = 0
-        self.last = ''
+        self.last = self.summary = ''       # summary: how the runs went, when there were several
         self.c = Counter()
 
     @property
@@ -146,6 +150,10 @@ class Room:
 
     def reset_hand(self):
         self.board, self.order, self.result = [], [], None
+        self.vote = None              # seat -> times to run it (None until chosen), while that is open
+        self.runs, self.boards = 1, []        # boards: finished runs before the one being dealt
+        self.fork = 0                 # the street everyone was all in on, where each run starts
+        self.moves = []               # (seat, kind, amount) in order, for the bots
         self.street = self.current_bet = self.raises = self.limpers = 0
         self.min_raise = self.hand_bb = self.bb
         self.turn = self.deadline = self.next_at = None
@@ -210,7 +218,7 @@ class Room:
 
     def check_host(self):
         """Pass the host role on if its holder left or has been gone for three minutes."""
-        here = [s for s in self.seats.values() if not s.leaving]
+        here = [s for s in self.seats.values() if not s.leaving and not s.bot]
         if any(s.pid == self.host and self.clock() - s.seen < 180 for s in here):
             return
         heir = next((s for s in here if s.online and s.pid != self.host), None)
@@ -229,6 +237,23 @@ class Room:
         if target == pid:
             raise GameError('Use Leave table to leave.')
         self.leave(target)
+
+    def add_bot(self, pid, style):
+        self.need_host(pid)
+        if not isinstance(style, str) or style not in BOTS:
+            raise GameError('Choose one of the bots.')
+        # One that left earlier comes back with its chips, which keeps the chip list short.
+        seated = {s.pid for s in self.seats.values()}
+        bot = next((p for p, e in self.ledger.items() if e.get('bot') == style and p not in seated), None)
+        if bot:
+            name = self.ledger[bot]['name']
+        else:
+            taken = {e['name'].casefold() for e in self.ledger.values()}
+            name = next(n for k in itertools.count(1)
+                        if (n := BOTS[style] + (f' {k}' if k > 1 else '')).casefold() not in taken)
+            bot = secrets.token_hex(8)
+        self.join(bot, name)
+        self.ledger[bot]['bot'] = self.seat_of(bot).bot = style
 
     def set_running(self, pid, on):
         self.need_host(pid)
@@ -323,6 +348,9 @@ class Room:
         s.extra = 0
 
     def ready(self):
+        if any(s.bot for s in self.seats.values()) \
+                and not any(s.online and not s.bot and not s.leaving for s in self.seats.values()):
+            return []                # bots do not play on with nobody watching
         return [s for _, s in sorted(self.seats.items())
                 if s.stack > 0 and not s.sitout and not s.leaving]
 
@@ -334,7 +362,7 @@ class Room:
             if s.leaving:
                 self.remove(s)
             else:
-                if s.topup:
+                if s.topup or s.bot and s.stack + s.extra == 0:      # a broke bot buys in again
                     self.apply_topup(s)
                 if s.extra:
                     self.apply_extra(s)
@@ -382,7 +410,7 @@ class Room:
         self.record = {
             'no': self.hand_no, 'game': self.game, 'sb': self.sb, 'bb': self.bb, 'acts': [],
             'players': [{'pid': s.pid, 'name': s.name, 'start': s.stack, 'button': s.i == self.button,
-                         'cards': list(s.cards)} for s in self.order]}
+                         'cards': list(s.cards), **({'bot': True} if s.bot else {})} for s in self.order]}
         self.put(sb, min(self.sb, sb.stack))
         self.put(bb, min(self.bb, bb.stack))
         sb.last, bb.last = 'Small blind', 'Big blind'
@@ -439,10 +467,10 @@ class Room:
         if self.street == 3:
             self.finish(showdown=True)
         elif len(self.able()) <= 1:
-            self.phase = 'runout'
-            self.next_at = self.clock() + 1.2
+            self.phase, self.fork = 'runout', self.street
             for s in self.live():
                 s.shown = True
+            self.open_vote()
         else:
             self.deal_street()
             self.advance(-1)
@@ -455,7 +483,66 @@ class Room:
             s.last = 'All in' if s.stack == 0 else ''
             if self.street == 1:
                 s.c['saw_flop'] = 1
-        self.say(f'{STREETS[self.street]}: {" ".join(self.board)}')
+        run = f'Run {len(self.boards) + 1}. ' if self.runs > 1 else ''
+        self.say(f'{run}{STREETS[self.street]}: {" ".join(self.board)}')
+
+    # ---------- running it more than once ----------
+
+    def open_vote(self):
+        """Two players all in against each other say how often to deal the rest. The lower number wins.
+
+        Only the players still in the hand count, not everyone at the table. With more than two
+        in the hand the board is dealt once."""
+        live = self.live()
+        if len(live) != 2:
+            self.next_at = self.clock() + 1.2
+            return
+        bots = 1 if all(s.bot for s in live) else 3       # a bot goes along with the people
+        self.vote = {s.i: bots if s.bot else None for s in live}
+        self.next_at = self.clock() + VOTE_SECONDS
+        self.count_votes()
+
+    def choose_runs(self, pid, times, seq=None):
+        s = self.need_seat(pid)
+        if self.paused:
+            raise GameError('The game is paused.')
+        if self.vote is None or s.i not in self.vote or (seq is not None and seq != self.seq):
+            raise GameError('There is nothing to choose right now.')
+        if type(times) is not int or times not in TIMES:
+            raise GameError('Choose once, twice or three times.')
+        if self.vote[s.i] is not None:
+            raise GameError('You already chose.')
+        self.vote[s.i], s.timeouts = times, 0
+        s.last = TIMES[times].capitalize()
+        self.bump()
+        self.count_votes()
+
+    def count_votes(self):
+        for s in self.live():
+            if self.vote[s.i] is None and (s.leaving or s.away or not s.online):
+                self.vote[s.i] = 1            # nobody there to ask
+        if 1 in self.vote.values() or None not in self.vote.values():
+            self.close_vote()
+
+    def close_vote(self):
+        self.runs, self.vote = min(n or 1 for n in self.vote.values()), None
+        wait = 1.2
+        if self.paused:
+            self.frozen['next_at'] = wait
+        self.next_at = self.clock() + wait
+        if self.runs > 1:
+            self.say(f'Running it {TIMES[self.runs]}.')
+        self.bump()
+
+    def next_run(self):
+        """Put this board aside and deal the rest again from the same deck."""
+        self.boards.append(self.board)
+        self.board = self.board[:self.shared()]
+        self.street = self.fork
+
+    def shared(self):
+        """How many board cards were out before the runs split."""
+        return self.fork + 2 if self.fork else 0
 
     def refund(self):
         """Give back the part of a bet that nobody matched."""
@@ -527,6 +614,7 @@ class Room:
             raise GameError('Unknown action.')
 
         self.track(s, kind, rules)
+        self.moves.append((s.i, kind, amount if kind == 'raise' else 0))
         if kind == 'fold':
             s.folded, s.last = True, 'Fold'
         elif kind == 'check':
@@ -603,38 +691,58 @@ class Room:
 
     def finish(self, showdown):
         self.refund()
-        live = self.live()
-        ranks = {}
-        if showdown:
+        live, pots = self.live(), self.pots()
+        boards = [*self.boards, self.board]
+        rows, runs, ranks, runs_won = [], [], {}, Counter()
+        for run, board in enumerate(boards):
+            best, took = {}, Counter()
+            if showdown:
+                for s in live:
+                    ranks[s.i], best[s.i] = best_from(self.game, s.cards, board)
+                    s.shown = True
+            for whole, eligible in pots:         # every run plays for an equal part of each pot
+                amount = whole // len(boards) + (run < whole % len(boards))
+                top = max((ranks[s.i] for s in eligible), default=None) if showdown else None
+                winners = [s for s in eligible if not showdown or ranks[s.i] == top]
+                share, odd = divmod(amount, len(winners))
+                for k, s in enumerate(winners):      # odd chips go left of the button first
+                    took[s.i] += share + (k < odd)
+                rows.append({'amount': amount, 'winners': [s.i for s in winners],
+                             'hand': describe(top) if showdown else '',
+                             **({'run': run + 1} if len(boards) > 1 else {})})
             for s in live:
-                ranks[s.i], s.best = best_from(self.game, s.cards, self.board)
-                s.shown = True
-        rows = []
-        for amount, eligible in self.pots():
-            top = max((ranks[s.i] for s in eligible), default=None) if showdown else None
-            winners = [s for s in eligible if not showdown or ranks[s.i] == top]
-            share, odd = divmod(amount, len(winners))
-            for k, s in enumerate(winners):      # odd chips go left of the button first
-                s.won += share + (k < odd)
-            rows.append({'amount': amount, 'winners': [s.i for s in winners],
-                         'hand': describe(top) if showdown else ''})
+                s.won += took[s.i]
+                if took[s.i]:
+                    runs_won[s.i] += 1
+                    hand = f' with {describe(ranks[s.i]).lower()}' if showdown else ''
+                    label = f'Run {run + 1}: ' if len(boards) > 1 else ''
+                    self.say(f'{label}{s.name} wins {took[s.i]:,}{hand}.')
+            if len(boards) > 1:
+                runs.append({'wins': [[s.i, took[s.i], describe(ranks[s.i])] for s in live if took[s.i]],
+                             'cards': sorted({c for s in live if took[s.i] for c in best[s.i]})})
+            elif showdown:
+                for s in live:
+                    s.best = best[s.i]
         for s in live:
             s.stack += s.won
-            if s.won:
-                hand = f' with {describe(ranks[s.i]).lower()}' if showdown else ''
-                self.say(f'{s.name} wins {s.won:,}{hand}.')
-        self.result = {'pots': rows, 'total': sum(r['amount'] for r in rows)}
+            if runs:
+                s.summary = f'Won {runs_won[s.i]} of {len(boards)} runs'
+        self.result = {'pots': rows, 'total': sum(r['amount'] for r in rows), 'runs': runs}
 
         self.record.update(
-            board=list(self.board), total=self.result['total'],
-            pots=[{'amount': r['amount'], 'hand': r['hand'],
-                   'winners': [self.seats[i].name for i in r['winners']]} for r in rows])
+            at=int(time.time()), board=list(boards[0]), total=self.result['total'],
+            pots=[{**r, 'winners': [self.seats[i].name for i in r['winners']]} for r in rows])
+        if runs:
+            self.record.update(boards=[list(b) for b in boards], shared=self.shared())
         for s, p in zip(self.order, self.record['players']):
             p.update(net=s.won - s.committed, shown=s.shown, folded=s.folded,
-                     hand=describe(ranks[s.i]) if s.i in ranks else '')
+                     hand=s.summary or (describe(ranks[s.i]) if s.i in ranks else ''))
         self.history.append(self.record)
 
+        # Hands against bots count at this table only, never towards anyone's lifetime stats.
         lines, books = {}, self.books()
+        if any(s.bot for s in self.order):
+            books = books[1:]
         for s in self.order:
             c, net = s.c, s.won - s.committed
             c['hands'] = 1
@@ -652,12 +760,13 @@ class Room:
                 for key, n in c.items():
                     total[key] += n
                 total['best_pot'] = max(total['best_pot'], s.won)
-            lines[s.pid] = books[0][s.pid]
+            if len(books) == 2:
+                lines[s.pid] = books[0][s.pid]
         for s in self.order:
             s.committed = s.bet = 0
         self.phase = 'done'
         self.turn = self.deadline = None
-        self.next_at = self.clock() + (7 if showdown else 3.5)
+        self.next_at = self.clock() + (7 + 3 * len(self.boards) if showdown else 3.5)
         self.changed()
         if self.on_hand:
             self.on_hand(lines)
@@ -680,7 +789,7 @@ class Room:
     def tick(self):
         now = self.clock()
         for s in self.seats.values():
-            online = now - s.seen < OFFLINE_AFTER
+            online = bool(s.bot) or now - s.seen < OFFLINE_AFTER
             if online != s.online:
                 s.online = online
                 self.bump()
@@ -695,10 +804,16 @@ class Room:
                 self.changed()
                 self.say(f'{s.name} ran out of time twice and is sitting out.')
             self.apply(s, 'fold' if self.legal(s)['to_call'] else 'check')
+        elif self.phase == 'runout' and self.vote is not None:
+            self.count_votes()                # someone may have dropped out
+            if self.vote is not None and now >= self.next_at:
+                self.close_vote()
         elif self.phase == 'runout' and now >= self.next_at:
-            if self.street == 3:
+            if self.street == 3 and len(self.boards) + 1 == self.runs:
                 self.finish(showdown=True)
             else:
+                if self.street == 3:
+                    self.next_run()
                 self.deal_street()
                 self.next_at = now + 1.4
         elif self.phase == 'done' and now >= self.next_at:
@@ -728,7 +843,8 @@ class Room:
             'cancelled': self.hand_no if playing else None,
             'version': self.version, 'seq': self.seq, 'button': button, 'last_bb': last_bb,
             'seats': [{'i': s.i, 'pid': s.pid, 'name': s.name, 'stack': s.stack + s.committed,
-                       'sitout': s.sitout, 'leaving': s.leaving, 'topup': s.topup, 'extra': s.extra}
+                       'sitout': s.sitout, 'leaving': s.leaving, 'topup': s.topup, 'extra': s.extra,
+                       'bot': s.bot}
                       for s in self.seats.values()],
             'ledger': self.ledger, 'table_stats': self.table_stats,
             'omaha_table_stats': self.omaha_table_stats,
@@ -753,7 +869,8 @@ class Room:
         for d in data['seats']:
             s = r.seats[d['i']] = Seat(d['i'], d['pid'], d['name'], d['stack'])
             s.sitout, s.leaving, s.topup, s.extra = d['sitout'], d['leaving'], d['topup'], d['extra']
-            s.seen, s.online = clock() - OFFLINE_AFTER, False
+            s.bot = d.get('bot')
+            s.seen, s.online = clock() - OFFLINE_AFTER, bool(s.bot)
         r.resuming = r.running
         r.say('The server restarted. '
               + (f"Hand {data['cancelled']} was cancelled and every bet was returned."
@@ -787,17 +904,17 @@ class Room:
     def view(self, pid):
         me = self.need_seat(pid)
         now = self.clock()
-        seats, lifetime = [], self.books()[0]
+        seats, (lifetime, here) = [], self.books()
         for i, s in sorted(self.seats.items()):
             visible = s.pid == pid or s.shown
-            total = lifetime.get(s.pid) or {}
+            total = (here if s.bot else lifetime).get(s.pid) or {}
             seats.append({
                 'i': i, 'pid': s.pid, 'name': s.name, 'stack': s.stack, 'bet': s.bet,
                 'committed': s.committed,
                 'in_hand': s.in_hand, 'folded': s.folded, 'last': s.last, 'won': s.won,
                 'cards': list(s.cards) if visible else ['?'] * len(s.cards),
-                'shown': s.shown, 'best': s.best,
-                'hand': describe(rank5(s.best)) if s.best and s.shown else '', 'online': s.online,
+                'shown': s.shown, 'best': s.best, 'bot': s.bot,
+                'hand': s.summary or (describe(rank5(s.best)) if s.best and s.shown else ''), 'online': s.online,
                 'sitout': s.sitout, 'topup': s.topup, 'extra': s.extra, 'leaving': s.leaving,
                 'hud': [total.get('hands', 0), total.get('walks', 0),
                         total.get('vpip', 0), total.get('pfr', 0)],
@@ -812,9 +929,14 @@ class Room:
         return {
             'version': self.version, 'code': self.code, 'name': self.name, 'host': self.host,
             'me': me.i, 'running': self.running, 'phase': self.phase, 'street': self.street,
-            'board': list(self.board), 'sb': self.sb, 'bb': self.bb, 'buyin': self.buyin,
+            'board': list(self.board), 'runs': self.runs,
+            'boards': [*self.boards, list(self.board)] if self.runs > 1 else [], 'shared': self.shared(),
+            'vote': self.vote and {
+                'left': self.frozen.get('next_at', 0) if self.paused else max(0, self.next_at - now),
+                'limit': VOTE_SECONDS, 'chosen': self.vote},
+            'sb': self.sb, 'bb': self.bb, 'buyin': self.buyin,
             'hand_no': self.hand_no, 'seq': self.seq, 'button': self.button, 'turn': self.turn,
-            'limit': self.limit, 'can_give': True, 'resuming': self.resuming,
+            'limit': self.limit, 'can_give': True, 'bots': BOTS, 'resuming': self.resuming,
             'past': self.history[-1]['no'] if self.history else 0,
             'game': self.game, 'next_game': self.next_game, 'paused': self.paused,
             'left': self.frozen.get('deadline') if self.paused

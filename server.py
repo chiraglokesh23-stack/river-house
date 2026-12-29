@@ -20,11 +20,14 @@ import time
 import traceback
 import unicodedata
 from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from engine import GAMES, GameError, Room, check_blinds
+import analysis
+import bots
+from engine import GAMES, MAX_SEATS, GameError, Room, check_blinds
 
 HERE = Path(__file__).resolve().parent
 STATIC = {
@@ -36,6 +39,8 @@ STATIC = {
     '/profile.js': ('profile.js', 'text/javascript; charset=utf-8'),
     '/history.css': ('history.css', 'text/css; charset=utf-8'),
     '/history.js': ('history.js', 'text/javascript; charset=utf-8'),
+    '/analysis.css': ('analysis.css', 'text/css; charset=utf-8'),
+    '/analysis.js': ('analysis.js', 'text/javascript; charset=utf-8'),
 }
 INDEX = ('index.html', 'text/html; charset=utf-8')
 CSP = ("default-src 'self'; style-src 'self' https://fonts.googleapis.com; "
@@ -51,6 +56,7 @@ POLL_SECONDS = 20
 MAX_WRONG_PINS = 5
 PIN_LOCK_SECONDS = 5 * 60
 SESSIONS_PER_PLAYER = 10
+MOST_HANDS = 3000                             # the newest hands the analysis looks at
 
 # LOCK guards ROOMS, STATS, OMAHA, CHATS, the save lists and everything inside a Room. DB_LOCK guards DB and
 # may be taken while holding LOCK, never the other way round.
@@ -62,6 +68,7 @@ CHATS = {}                                    # player id -> times of recent cha
 DB = None
 DB_LOCK = threading.Lock()
 STATS_DUE = set()                             # player ids whose stats still have to be saved
+KEPT = {}                                     # table code -> number of the last hand stored for good
 SAVE_LATER = {}                               # table code -> when to try a failed save again
 WRONG = {}                                    # name key -> [attempts, locked until]
 WRONG_LOCK = threading.Lock()
@@ -89,6 +96,11 @@ def open_db(path):
         CREATE INDEX IF NOT EXISTS sessions_player ON sessions(player);
         CREATE TABLE IF NOT EXISTS tables(
             code TEXT PRIMARY KEY, saved REAL NOT NULL, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS hands(
+            id INTEGER PRIMARY KEY, code TEXT NOT NULL, no INTEGER NOT NULL, game TEXT NOT NULL,
+            bots INTEGER NOT NULL, data TEXT NOT NULL, UNIQUE(code, no));
+        CREATE TABLE IF NOT EXISTS hand_players(
+            player TEXT NOT NULL, hand INTEGER NOT NULL, fair TEXT, PRIMARY KEY(player, hand)) WITHOUT ROWID;
     ''')
     if 'omaha' not in [column[1] for column in DB.execute('PRAGMA table_info(players)')]:
         DB.execute("ALTER TABLE players ADD COLUMN omaha TEXT NOT NULL DEFAULT '{}'")
@@ -110,6 +122,23 @@ def load_stats(pid):
         STATS[pid], OMAHA[pid] = stored_stats(pid)
 
 
+def keep_hands(code, hands, bots=()):
+    """Store finished hands for good, for the analysis. Call it inside a transaction.
+
+    The newest one is stored again each time, as someone may still show their cards."""
+    for hand in hands:
+        if hand['no'] < KEPT.get(code, 0):
+            continue
+        players = [{**p, 'bot': True} if p['pid'] in bots else p for p in hand['players']]
+        DB.execute('''INSERT INTO hands(code, no, game, bots, data) VALUES(?, ?, ?, ?, ?)
+                      ON CONFLICT(code, no) DO UPDATE SET data = excluded.data''',
+                   (code, hand['no'], hand['game'], any(p.get('bot') for p in players),
+                    to_json({**hand, 'players': players})))
+        DB.executemany('''INSERT OR IGNORE INTO hand_players(player, hand)
+                          SELECT ?, id FROM hands WHERE code = ? AND no = ?''',
+                       [(p['pid'], code, hand['no']) for p in players if not p.get('bot')])
+
+
 def save_room(room, players=()):
     """Save a table, together with the stats of the players whose hand just ended.
 
@@ -122,6 +151,9 @@ def save_room(room, players=()):
         with DB_LOCK, DB:
             DB.executemany('UPDATE players SET stats = ?, omaha = ? WHERE id = ?', rows)
             DB.execute('INSERT OR REPLACE INTO tables VALUES(?, ?, ?)', (room.code, time.time(), data))
+            keep_hands(room.code, room.history)
+        if room.history:
+            KEPT[room.code] = room.history[-1]['no']
         room.unsaved = False
         STATS_DUE.clear()
         SAVE_LATER.pop(room.code, None)
@@ -139,6 +171,7 @@ def save_changes(room):
 def forget_room(code):
     ROOMS.pop(code, None)
     SAVE_LATER.pop(code, None)
+    KEPT.pop(code, None)
     try:
         with DB_LOCK, DB:
             DB.execute('DELETE FROM tables WHERE code = ?', (code,))
@@ -148,6 +181,14 @@ def forget_room(code):
 
 def restore_rooms():
     """Reopen the tables that were open when the server last stopped."""
+    with DB_LOCK:
+        for code, data in DB.execute('SELECT code, data FROM tables').fetchall():
+            try:                              # hands from before they were stored for good
+                data = json.loads(data)
+                with DB:
+                    keep_hands(code, data['history'], {pid for pid, e in data['ledger'].items() if e.get('bot')})
+            except Exception as error:
+                print(f'Could not store the past hands of {code}: {error!r}', file=sys.stderr)
     with DB_LOCK, DB:
         DB.execute('DELETE FROM tables WHERE saved < ?', (time.time() - KEEP_TABLES,))
         saved = DB.execute('SELECT code, data FROM tables').fetchall()
@@ -155,7 +196,8 @@ def restore_rooms():
         try:
             data = json.loads(data)
             for seat in data['seats']:
-                load_stats(seat['pid'])
+                if not seat.get('bot'):
+                    load_stats(seat['pid'])
             open_room(Room.restore(data, STATS, omaha_stats=OMAHA))
         except Exception as error:
             print(f'Could not reopen table {code}: {error!r}', file=sys.stderr)
@@ -365,10 +407,14 @@ def room_do(code, pid, body):
                 move = field('kind', lambda v: isinstance(v, str), 'Choose an action.')
                 seq = field('seq', lambda v: v is None or whole(v), 'That action is out of date.')
                 room.act(pid, move, body.get('amount'), seq)
+            elif kind == 'runs':
+                room.choose_runs(pid, body.get('times'), body.get('seq'))
             elif kind == 'leave':
                 room.leave(pid)
             elif kind == 'kick':
                 room.kick(pid, field('target', lambda v: isinstance(v, str), 'Choose a player.'))
+            elif kind == 'bot':
+                room.add_bot(pid, body.get('style'))
             elif kind == 'run':
                 room.set_running(pid, switch('on'))
             elif kind == 'blinds':
@@ -398,9 +444,12 @@ def room_do(code, pid, body):
 
 def player_stats(target, viewer, code):
     row = db_row('SELECT name FROM players WHERE id = ?', target)
-    if not row:
-        raise ApiError(404, 'There is no such player.')
     with LOCK:
+        room = ROOMS.get(code.upper())
+        if not row and room and viewer in room.ledger and room.ledger.get(target, {}).get('bot'):
+            row = (room.ledger[target]['name'],)
+        if not row:
+            raise ApiError(404, 'There is no such player.')
         life, omaha = (STATS[target], OMAHA[target]) if target in STATS else stored_stats(target)
         life, omaha = dict(life), {'life': dict(omaha), 'table': None}
         room, table = ROOMS.get(code.upper()), None
@@ -408,6 +457,70 @@ def player_stats(target, viewer, code):
             table = dict(room.table_stats.get(target, {}))
             omaha['table'] = dict(room.omaha_table_stats.get(target, {}))
     return {'id': target, 'name': row[0], 'life': life, 'table': table, 'omaha': omaha}
+
+
+TABLE_SIZES = {'two': (2, 2), 'few': (3, 5), 'many': (6, MAX_SEATS)}
+
+
+def analyse(pid, game, who, last, size=''):
+    """How this player plays, from their own stored hands. Nobody can ask about anyone else."""
+    with DB_LOCK:
+        counts = DB.execute('''SELECT game, bots, COUNT(*) FROM hand_players JOIN hands ON hands.id = hand
+                               WHERE player = ? GROUP BY game, bots''', (pid,)).fetchall()
+    stored = {g: [0, 0] for g in GAMES}       # hands without bots, hands with
+    for g, with_bots, n in counts:
+        stored[g][with_bots] = n
+    if game not in GAMES:
+        game = max(GAMES, key=lambda g: sum(stored[g]))
+    wanted = {'people': (0, 0), 'bots': (1, 1)}.get(who, (0, 1))
+    with DB_LOCK:
+        rows = DB.execute('''SELECT id, code, data, fair FROM hand_players JOIN hands ON hands.id = hand
+                             WHERE player = ? AND game = ? AND bots BETWEEN ? AND ?
+                             AND json_array_length(data, '$.players') BETWEEN ? AND ? ORDER BY id DESC LIMIT ?''',
+                          (pid, game, *wanted, *TABLE_SIZES.get(size, (0, MAX_SEATS)), min(last or MOST_HANDS, MOST_HANDS))).fetchall()
+    rows = [(key, code, json.loads(data), fair and json.loads(fair)) for key, code, data, fair in reversed(rows)]
+    report, fresh = analysis.analyse(rows, pid, game)
+    dealt = [len(row[2]['players']) for row in rows]
+    mixed = sum(any(low <= n <= high for n in dealt) for low, high in TABLE_SIZES.values()) > 1
+    if fresh:
+        try:
+            with DB_LOCK, DB:                 # all-ins take a moment to work out, so only once each
+                DB.executemany('UPDATE hand_players SET fair = ? WHERE player = ? AND hand = ?',
+                               [(json.dumps(fair), pid, key) for key, fair in fresh.items()])
+        except sqlite3.Error as error:
+            print(f'Could not store the all-in results: {error}', file=sys.stderr)
+    return {**report, 'stored': stored, 'most': MOST_HANDS, 'mixed': mixed}
+
+
+def play_bots():
+    """Hand every bot whose turn it is to a worker, which answers after a natural pause."""
+    busy, workers = {}, ThreadPoolExecutor(4, 'bot')
+
+    def answer(room, spot, seq):
+        try:
+            kind, amount = bots.choose(spot)
+            with LOCK:
+                if ROOMS.get(room.code) is not room or room.seq != seq or room.phase != 'betting' or room.paused:
+                    return
+                seat = room.seats[room.turn]
+                rules = room.legal(seat)
+                kind, amount = bots.tidy(kind, amount, rules)
+                room.act(seat.pid, kind, amount, seq)
+                save_changes(room)
+                LOCK.notify_all()
+        except Exception:
+            traceback.print_exc()             # the clock folds or checks for it instead
+        finally:
+            busy.pop(room.code, None)
+
+    while True:
+        time.sleep(.1)
+        with LOCK:
+            for room in list(ROOMS.values()):
+                if room.phase == 'betting' and room.turn is not None and not room.paused \
+                        and room.seats[room.turn].bot and room.code not in busy:
+                    busy[room.code] = True
+                    workers.submit(answer, room, bots.look(room), room.seq)
 
 
 FAILED = set()                                # tables whose ticker error was already logged
@@ -510,6 +623,10 @@ class Handler(BaseHTTPRequestHandler):
             return {'id': pid, 'name': name, 'games': list(GAMES)}
         if (method, path) == ('POST', '/api/rooms'):
             return create_room(pid, name, body)
+        if (method, path) == ('GET', '/api/analysis'):
+            last = query.get('last', [''])[0]
+            return analyse(pid, query.get('game', [''])[0], query.get('who', [''])[0],
+                           int(last) if re.fullmatch(r'[1-9][0-9]{0,5}', last) else 0, query.get('size', [''])[0])
         room = re.fullmatch(r'/api/rooms/([A-Za-z]{1,10})/(join|state|do|hands)', path)
         if room and method == ('GET' if room[2] in ('state', 'hands') else 'POST'):
             if room[2] == 'join':
@@ -602,10 +719,12 @@ def main():
         sys.exit(f'Port {port} is already in use. River House may already be running.')
     restore_rooms()                           # after taking the port, before answering anyone
     threading.Thread(target=ticker, daemon=True).start()
+    threading.Thread(target=play_bots, daemon=True).start()
     print(f'River House is open at http://localhost:{server.server_port}', flush=True)
     if args.lan and lan_address():
         print(f'On your network: http://{lan_address()}:{server.server_port}', flush=True)
     print('Press Ctrl+C to stop. Open tables and player stats are saved, and tables reopen next time.', flush=True)
+    print(bots.start(), flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

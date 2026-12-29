@@ -1,76 +1,74 @@
 /* Player profile dialog. Colours and fonts come from the tokens in style.css. */
 .pf-dialog{
-  width:min(860px, calc(100vw - 24px));
+  width:min(880px, calc(100vw - 24px));
   max-width:none;
   max-height:min(88vh, 900px);
   padding:0;
   border:1px solid var(--edge);
+  border-radius:16px;
   background:var(--panel);
   color:var(--ink);
-  font-family:var(--mono);
-  line-height:1.4;
+  box-shadow:var(--float);
   overflow:auto;
   overscroll-behavior:contain;
 }
-.pf-dialog::backdrop{background:rgba(0,0,0,.75)}
-.pf-dialog *{box-sizing:border-box}
-.pf-dialog [hidden]{display:none}
+.pf-dialog::backdrop{background:#000A;backdrop-filter:blur(3px)}
 
 .pf-head{
   position:sticky;top:0;z-index:1;
-  display:flex;justify-content:space-between;align-items:flex-start;gap:16px;
-  padding:18px 22px 14px;
+  display:flex;align-items:center;gap:8px;
+  padding:16px 16px 16px 24px;
   background:var(--panel);
   border-bottom:1px solid var(--line);
 }
-.pf-who{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;min-width:0}
-.pf-title{margin:0;color:var(--dir);font:700 1.4rem/1.2 var(--mono);overflow-wrap:anywhere}
-.pf-label{margin:0;padding:3px 12px;border:1px solid var(--yellow);color:var(--yellow);font-weight:700}
+.pf-who{flex:1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-width:0}
+.pf-title{font-size:1.25rem;font-weight:600;letter-spacing:-.02em;overflow-wrap:anywhere}
+.pf-label{padding:2px 10px;border-radius:99px;background:color-mix(in srgb,var(--gold) 15%,transparent);color:var(--gold);font-size:.75rem;font-weight:500}
+.pf-close{flex:none;font-size:.8125rem}
+.pf-dialog .pf-remove{color:var(--red)}
 
-.pf-dialog button{
-  font:400 .9rem/1.2 var(--mono);
-  padding:9px 14px;
-  border:1px solid var(--edge);
-  background:var(--bg);
-  color:var(--ink);
-  cursor:pointer;
-}
-.pf-dialog button:focus-visible{outline:2px solid var(--white);outline-offset:2px}
-.pf-close{flex:none}
+.pf-body{padding:20px 24px 24px}
+.pf-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;margin-bottom:20px}
+.pf-switch button{padding:6px 14px;font-size:.8125rem}
+.pf-note{color:var(--muted);font-size:.8125rem}
 
-.pf-body{padding:16px 22px 24px}
-.pf-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-bottom:18px}
-.pf-switch{display:flex;gap:6px}
-.pf-dialog .pf-switch button[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
-.pf-note{margin:0;color:var(--muted);font-size:.95rem}
-
-.pf-groups{display:grid;grid-template-columns:repeat(2, minmax(0,1fr));gap:24px 32px;align-items:start}
+/* the results, then two even columns, then showdowns across the bottom */
+.pf-top{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:12px}
+.pf-top div{padding:14px 16px;border-radius:var(--r-l);background:var(--raised)}
+.pf-top dt{color:var(--muted);font-size:.75rem}
+.pf-top dd{margin:2px 0 0;color:var(--white);font-size:1.5rem;font-weight:600;line-height:1.25;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pf-groups{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pf-card{min-width:0;padding:16px 16px 6px;border-radius:var(--r-l);box-shadow:inset 0 0 0 1px var(--line)}
 .pf-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-.pf-table caption{
-  padding-bottom:6px;
-  text-align:left;
-  font:700 1.05rem/1.2 var(--mono);
-  border-bottom:1px solid var(--edge);
-}
-.pf-table tbody tr{border-bottom:1px solid var(--line)}
-.pf-table tbody tr:last-child{border-bottom:0}
-.pf-table th,.pf-table td{padding:7px 0;vertical-align:top}
+.pf-table caption{padding-bottom:6px;text-align:left;font-size:.875rem;font-weight:600}
+.pf-table tbody tr+tr{border-top:1px solid var(--line)}
+.pf-table th,.pf-table td{padding:9px 0;vertical-align:top}
 .pf-stat{text-align:left;font-weight:400}
-.pf-name{display:block;font-weight:700}
-.pf-why{display:block;color:var(--muted);font-size:.78rem;line-height:1.35}
-.pf-table .pf-value{padding-left:12px;text-align:right;font-weight:700;font-size:1.1rem;line-height:1.3;white-space:nowrap}
-.pf-table .pf-sample{width:7.6em;padding-left:8px;text-align:right;color:var(--muted);font-size:.84rem;line-height:1.7}
-.pf-table .pf-sample:empty{width:0;padding-left:0}
-.pf-table .pf-up{color:var(--good)}
-.pf-table .pf-down{color:var(--bad)}
+.pf-name{display:block;font-size:.8125rem;font-weight:500}
+.pf-why{display:block;color:var(--faint);font-size:.75rem;line-height:1.4;text-wrap:pretty}
+.pf-table .pf-value{padding-left:12px;text-align:right;color:var(--white);font-size:.9375rem;font-weight:600;line-height:1.3;white-space:nowrap}
+.pf-value small{display:block;color:var(--faint);font-size:.75rem;font-weight:400;line-height:1.5}
+.pf-dialog .pf-up{color:var(--good)}
+.pf-dialog .pf-down{color:var(--bad)}
+@media (min-width:681px){
+  .pf-card:nth-child(3){grid-column:1/-1}
+  .pf-card:nth-child(3) tbody{display:grid;grid-template-columns:repeat(3,1fr);gap:0 32px}
+  .pf-card:nth-child(3) tr{display:flex;justify-content:space-between;border:0}
+}
 .pf-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 
-.pf-state{margin:0;padding:28px 0;color:var(--muted);text-align:center}
+.pf-state{padding:40px 0;color:var(--muted);text-align:center}
 .pf-state p{margin:0 0 14px;color:var(--ink)}
 
 @media (max-width:680px){
-  .pf-head{padding:14px 16px 12px}
-  .pf-title{font-size:1.2rem}
-  .pf-body{padding:14px 16px 20px}
-  .pf-groups{grid-template-columns:minmax(0,1fr)}
+  /* the whole screen, like a page of its own */
+  .pf-dialog{width:100vw;height:100dvh;max-height:none;border:0;border-radius:0}
+  .pf-head{padding:10px 12px 10px 16px}
+  .pf-close{min-height:40px}
+  .pf-body{padding:16px 16px calc(24px + env(safe-area-inset-bottom))}
+  .pf-bar{margin-bottom:16px}
+  .pf-switch{width:100%}
+  .pf-switch button{min-height:36px}
+  .pf-top{grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+  .pf-groups{grid-template-columns:minmax(0,1fr);gap:8px}
 }

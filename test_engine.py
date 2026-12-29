@@ -496,6 +496,11 @@ class Pause(unittest.TestCase):
         self.wait(r, 60)
         self.assertEqual((r.phase, r.board), ('runout', []))
         r.pause('p0', False)
+        r.choose_runs('p0', 1)
+        r.pause('p0', True)
+        self.wait(r, 60)
+        self.assertEqual((r.phase, r.board), ('runout', []))
+        r.pause('p0', False)
         self.wait(r, 8)
         self.assertEqual((r.phase, len(r.board)), ('done', 5))
         r = table([500] * 2, button=0)
@@ -768,6 +773,119 @@ class PastHands(unittest.TestCase):
         self.assertEqual([h['no'] for h in r.past_hands('p0')], list(range(6, 106)))
 
 
+class Runs(unittest.TestCase):
+    """Dealing the rest of the board more than once after an all-in."""
+
+    def all_in(self, stacks=(1000, 1000), deck=None, game='holdem'):
+        r = table(list(stacks), button=0, deck=deck, game=game)
+        while r.phase == 'betting':
+            rules = r.legal(r.seats[r.turn])
+            if rules['can_raise']:
+                r.act(f'p{r.turn}', 'raise', rules['max'])
+            else:
+                r.act(f'p{r.turn}', 'call' if rules['to_call'] else 'check')
+        return r
+
+    def test_twice_splits_the_pot_between_two_boards(self):
+        # heads up the big blind is dealt first: p1 has kings, p0 has aces
+        deck = deck_for(['Kc Kd', 'Ac Ad'], '2c 3d 7h 9s Js Kh 4d 8h Tc 5s')
+        r = self.all_in(deck=deck)
+        self.assertEqual((r.phase, r.vote), ('runout', {0: None, 1: None}))
+        self.assertTrue(all(s.shown for s in r.seats.values()))
+        r.choose_runs('p0', 2, r.seq)
+        self.assertIsNotNone(r.vote)
+        self.assertEqual(r.view('p1')['vote']['chosen'], {1: None, 0: 2})
+        r.choose_runs('p1', 3, r.seq)                 # the lower number counts
+        self.assertEqual((r.vote, r.runs), (None, 2))
+        run_out(r)
+        self.assertEqual(r.view('p0')['boards'], ['2c 3d 7h 9s Js'.split(), 'Kh 4d 8h Tc 5s'.split()])
+        self.assertEqual([s.stack for s in r.seats.values()], [1000, 1000])
+        self.assertEqual([w[0][:2] for w in (x['wins'] for x in r.result['runs'])], [[0, 1000], [1, 1000]])
+        self.assertIn('Kh', r.result['runs'][1]['cards'])
+        self.assertEqual(r.view('p0')['seats'][0]['hand'], 'Won 1 of 2 runs')
+        hand = r.past_hands('p0')[0]
+        self.assertEqual((hand['board'], len(hand['boards']), hand['shared']), ('2c 3d 7h 9s Js'.split(), 2, 0))
+        self.assertEqual([(p['run'], p['winners']) for p in hand['pots']], [(1, ['P0']), (2, ['P1'])])
+
+    def test_runs_share_the_cards_already_out(self):
+        r = table([1000, 1000], button=0)
+        r.act('p0', 'call')
+        r.act('p1', 'check')
+        flop = list(r.board)
+        r.act('p1', 'raise', 990)
+        r.act('p0', 'call')
+        for p in ('p0', 'p1'):
+            r.choose_runs(p, 3)
+        run_out(r)
+        boards = r.view('p0')['boards']
+        self.assertEqual((len(boards), r.shared()), (3, 3))
+        self.assertTrue(all(b[:3] == flop and len(b) == 5 for b in boards))
+        self.assertEqual(len({c for b in boards for c in b[3:]}), 6)          # never the same card twice
+        self.assertEqual(sum(x['amount'] for x in r.result['pots']), 2000)
+
+    def test_one_no_settles_it(self):
+        r = self.all_in()
+        r.choose_runs('p1', 1)
+        self.assertEqual((r.vote, r.runs), (None, 1))
+        run_out(r)
+        self.assertEqual((len(r.board), r.view('p0')['boards'], r.result['runs']), (5, [], []))
+
+    def test_silence_or_leaving_means_once(self):
+        r = self.all_in()
+        r.choose_runs('p0', 2)
+        r.now = r.next_at
+        r.tick()
+        self.assertEqual((r.vote, r.runs), (None, 1))
+        r = self.all_in()
+        r.leave('p1')
+        r.tick()
+        self.assertEqual((r.vote, r.runs), (None, 1))
+
+    def test_who_may_choose(self):
+        r = table([1000] * 3, button=0)
+        with self.assertRaises(GameError):
+            r.choose_runs('p0', 2)                    # nobody is all in
+        r.act('p0', 'fold')
+        r.act('p1', 'raise', 1000)
+        r.act('p2', 'call')
+        for pid, times in (('p0', 2), ('p1', 4), ('p1', 0), ('p1', True), ('p1', '2'), ('p1', None)):
+            with self.assertRaises(GameError):
+                r.choose_runs(pid, times)
+        r.pause('p0', True)
+        with self.assertRaises(GameError):
+            r.choose_runs('p1', 2)
+        r.pause('p0', False)
+        r.choose_runs('p1', 2)
+        with self.assertRaises(GameError):
+            r.choose_runs('p1', 1)                    # no second thoughts
+
+    def test_only_with_two_players_in_the_hand(self):
+        r = self.all_in([1000] * 3)
+        self.assertEqual((r.phase, r.vote, r.runs), ('runout', None, 1))
+        with self.assertRaises(GameError):
+            r.choose_runs('p0', 2)
+        run_out(r)
+        self.assertEqual((r.phase, len(r.board)), ('done', 5))
+
+    def test_folded_and_idle_players_do_not_count(self):
+        r = table([1000] * 9, button=0, game='omaha')           # the most cards ever out of one deck
+        while r.phase == 'betting':
+            s = r.seats[r.turn]
+            rules = r.legal(s)
+            if s.i > 1:
+                r.act(s.pid, 'fold')
+            elif rules['can_raise']:
+                r.act(s.pid, 'raise', rules['max'])
+            else:
+                r.act(s.pid, 'call' if rules['to_call'] else 'check')
+        self.assertEqual(r.vote, {0: None, 1: None})
+        for p in ('p0', 'p1'):
+            r.choose_runs(p, 3)
+        run_out(r)
+        self.assertEqual((r.phase, len(r.view('p8')['boards'])), ('done', 3))
+        self.assertEqual(sum(s.stack for s in r.seats.values()), 9000)
+
+
 class Checked(Room):
     """Checks every finished hand against a slow, independent calculation."""
     test = None
@@ -788,14 +906,16 @@ class Checked(Room):
         for chip in range(1, max(put.values()) + 1):
             live = [s for s in self.live() if put[s.i] >= chip]
             if live:
-                top = max(true_best(self.game, s.cards, self.board) for s in live) \
-                    if [s.i for s in live] != getattr(self, 'same', None) else top
+                fresh = [s.i for s in live] != getattr(self, 'same', None)
                 self.same = [s.i for s in live]
-                winners = [s.i for s in live if true_best(self.game, s.cards, self.board) == top] \
-                    if (self.same, self.hand_no) != getattr(self, 'done', None) else winners
-                self.done = (self.same, self.hand_no)
-            for w in winners:
-                due[w] += Fraction(sum(n >= chip for n in put.values()), len(winners))
+                if fresh:
+                    winners = []
+                    for board in [*self.boards, self.board]:
+                        held = {s.i: true_best(self.game, s.cards, board) for s in live}
+                        winners.append([i for i, rank in held.items() if rank == max(held.values())])
+            for won in winners:
+                for w in won:
+                    due[w] += Fraction(sum(n >= chip for n in put.values()), len(won) * len(winners))
         self.same = None
         for s in self.order:
             t.assertLess(abs(s.won - due[s.i]), len(self.result['pots']) + 1e-9)
@@ -804,7 +924,7 @@ class Checked(Room):
 class Chaos(unittest.TestCase):
     def test_everything_at_any_time(self):
         rng = random.Random(11)
-        hands = omaha = 0
+        hands = omaha = several = 0
         Checked.test = self
         for trial in range(120):
             r = Checked('CHAOS', 'Chaos', 'p0', 5, 10, rng.choice([40, 200]), 30, game=rng.choice(['holdem', 'omaha']))
@@ -826,6 +946,9 @@ class Chaos(unittest.TestCase):
                     r = restart(r)
                 old_bb, old_hand = r.last_bb, r.hand_no
                 try:
+                    if r.vote and rng.random() < .7:
+                        r.choose_runs(p, rng.choice([1, 2, 2, 3, 3, 3]))
+                        several += r.runs > 1
                     roll = rng.random()
                     if roll < .03: r.join(p, p.upper())
                     elif roll < .05: r.leave(p)
@@ -878,6 +1001,7 @@ class Chaos(unittest.TestCase):
                 self.assertEqual(sum(c['net'] for c in book.values()), 0)
                 omaha += sum(c['hands'] for c in book.values()) if book is r.omaha_stats else 0
         self.assertGreater(hands, 1500)
+        self.assertGreater(several, 15)
         self.assertGreater(omaha, 2000)
 
     def check_secrets(self, r):
