@@ -281,9 +281,12 @@ class Live(RealServer, unittest.TestCase):
         seat = next(s for s in self.states(players, room)[folder['id']]['seats'] if s['pid'] == opener['id'])
         self.assertNotIn('?', seat['cards'])
 
-        while views[a['id']]['hand_no'] == 1:
-            time.sleep(.2)
-            views = self.states(players, room)
+        host = views[a['id']]['host']
+        for p in sorted(players, key=lambda p: p['id'] == host):        # only the host may
+            status = self.call(p['token'], 'POST', room + '/do', {'type': 'next', 'hand': 1})[0]
+            self.assertEqual(status, 200 if p['id'] == host else 400)
+        views = self.states(players, room)
+        self.assertEqual(views[a['id']]['hand_no'], 2)
         act('raise', 30)
         act('call')
         act('check')

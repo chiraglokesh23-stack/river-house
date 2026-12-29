@@ -170,6 +170,10 @@ header{grid-column:1/-1;display:flex;align-items:center;gap:4px;height:56px;padd
 #confetti i{position:absolute;font:600 15px/1 var(--mono);pointer-events:none}
 /* the table: felt lit from above, inside a dark padded rail */
 .cloth{position:absolute;inset:14% 10% 14%;border-radius:40% / 50%;background:radial-gradient(62% 72% at 50% 40%,var(--felt),var(--felt-deep));box-shadow:inset 0 2px 18px #0009,0 0 0 1px #000,0 0 0 12px #1B201D,0 0 0 13px #FFFFFF1A,0 26px 60px 8px #000A}
+/* fills clockwise along the rail until the next hand is dealt */
+#lap{--gap:6px;position:absolute;left:calc(var(--gap)*-1);top:calc(var(--gap)*-1);width:calc(100% + var(--gap)*2);height:calc(100% + var(--gap)*2);overflow:visible;visibility:hidden}
+#lap.on{visibility:visible}
+#lap rect{width:100%;height:100%;rx:40%;ry:50%;fill:none;stroke:var(--accent);stroke-width:5px;stroke-linecap:round;filter:drop-shadow(0 0 6px color-mix(in srgb,var(--accent) 60%,transparent))}
 .cloth::after{content:"";position:absolute;inset:16px;border:1px solid #FFFFFF12;border-radius:inherit}
 
 #centre{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);display:grid;justify-items:center;gap:16px;text-align:center;--w:clamp(36px,min(7.4cqw,11cqh),70px)}
@@ -193,6 +197,7 @@ header{grid-column:1/-1;display:flex;align-items:center;gap:4px;height:56px;padd
 .result .sum{color:var(--gold);font-variant-numeric:tabular-nums}
 @keyframes rise{from{opacity:0;transform:translateY(6px)}}
 .result.many:not(:empty){max-width:min(66cqw,620px);padding:4px 14px;font-size:.8125rem;line-height:1.35}
+.count{font-variant-numeric:tabular-nums}
 .idle,.halt{padding:7px 16px;border-radius:99px;background:#0006;color:#C9D6CE;font-size:.875rem}
 .idle{max-width:min(60cqw,360px)}
 .halt{background:var(--gold);color:#241900;font-weight:600;white-space:nowrap}
@@ -432,6 +437,8 @@ kbd{margin-right:6px;padding:1px 6px;border-radius:5px;background:var(--raised);
   #odds{margin:0 6px;gap:14px;font-size:.78rem}
   .cloth{inset:11% 8% 11%;border-radius:46% / 34%;box-shadow:inset 0 2px 18px #0009,0 0 0 1px #000,0 0 0 8px #1B201D,0 0 0 9px #FFFFFF1A,0 20px 40px #000A}
   .cloth::after{inset:10px}
+  #lap{--gap:4px}
+  #lap rect{rx:46%;ry:34%;stroke-width:4px}
   #centre{top:44%;--w:clamp(30px,8.8cqw,60px)}
   /* up to seven seats leave a gap wide enough for a big board, at a height that depends on how many there are */
   #stage:not([data-seats="8"],[data-seats="9"]) #centre:not(:has(.runs)){top:var(--gap,47%);--w:min(13.6cqw,8cqh)}

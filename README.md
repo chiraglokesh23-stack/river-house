@@ -15,6 +15,7 @@ A private poker table for you and your friends, played in the browser. Play chip
 - **Equity and pot odds** on every street, worked out in your own browser from the cards you can see
 - **Run it twice or three times** when two players are all in against each other, if both agree
 - **Past hands** you can look back at while you play
+- **Next hand:** starts by itself after 15 seconds, shown by a green line filling up round the table, or at once when the host presses the button
 - **Host controls:** pause at any moment, give chips to anyone, change the blinds or the game
 - **Tables survive a restart:** a hand in progress is cancelled and its bets are returned
 

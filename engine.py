@@ -17,6 +17,7 @@ GAMES = {'holdem': "no-limit hold'em", 'omaha': 'pot-limit Omaha'}
 OFFLINE_AFTER = 35      # seconds without hearing from a player's browser
 VOTE_SECONDS = 12       # to choose how many times to run an all-in
 TIMES = {1: 'once', 2: 'twice', 3: 'three times'}
+NEXT_HAND = 15          # between hands, unless the host starts the next one sooner
 COME_BACK = 15          # seconds to wait for the others after a restart
 BOTS = {'solver': 'Solver', 'rock': 'Rock', 'caller': 'Caller', 'maniac': 'Maniac'}     # style -> name
 
@@ -347,12 +348,26 @@ class Room:
         self.say(f'{s.name} got {s.extra:,} chips from the host.')
         s.extra = 0
 
-    def ready(self):
+    def ready(self, soon=False):
+        """Who can be dealt in. With soon, counts chips that arrive before the next hand."""
         if any(s.bot for s in self.seats.values()) \
                 and not any(s.online and not s.bot and not s.leaving for s in self.seats.values()):
             return []                # bots do not play on with nobody watching
         return [s for _, s in sorted(self.seats.items())
-                if s.stack > 0 and not s.sitout and not s.leaving]
+                if (s.stack > 0 or soon and (s.topup or s.extra or s.bot)) and not s.sitout and not s.leaving]
+
+    def next_coming(self):
+        """A hand is over and another will follow it."""
+        return self.phase == 'done' and self.running and len(self.ready(soon=True)) >= 2
+
+    def deal_next(self, pid, hand_no):
+        """The host starts the next hand without waiting for the countdown."""
+        self.need_host(pid)
+        if self.paused:
+            raise GameError('The game is paused.')
+        if hand_no != self.hand_no or not self.next_coming():
+            raise GameError('There is no next hand to start right now.')
+        self.start_hand()
 
     # ---------- a hand ----------
 
@@ -766,7 +781,7 @@ class Room:
             s.committed = s.bet = 0
         self.phase = 'done'
         self.turn = self.deadline = None
-        self.next_at = self.clock() + (7 + 3 * len(self.boards) if showdown else 3.5)
+        self.next_at = self.clock() + NEXT_HAND
         self.changed()
         if self.on_hand:
             self.on_hand(lines)
@@ -934,6 +949,8 @@ class Room:
             'vote': self.vote and {
                 'left': self.frozen.get('next_at', 0) if self.paused else max(0, self.next_at - now),
                 'limit': VOTE_SECONDS, 'chosen': self.vote},
+            'next': {'left': self.frozen.get('next_at', 0) if self.paused else max(0, self.next_at - now),
+                     'limit': NEXT_HAND} if self.next_coming() else None,
             'sb': self.sb, 'bb': self.bb, 'buyin': self.buyin,
             'hand_no': self.hand_no, 'seq': self.seq, 'button': self.button, 'turn': self.turn,
             'limit': self.limit, 'can_give': True, 'bots': BOTS, 'resuming': self.resuming,
