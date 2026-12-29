@@ -13,7 +13,6 @@
   const and = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
   const lower = text => text[0].toLowerCase() + text.slice(1);
   const omaha = hand => hand.game === 'omaha';
-  const face = pid => typeof avatar === 'function' ? h('span', { class: 'ph-face', 'aria-hidden': 'true' }, avatar(pid)) : null;
 
   /* ---------- working a hand out from its actions ---------- */
 
@@ -252,7 +251,7 @@
         ...hand.pots.map((p, i) => h('p', { class: 'ph-win', text: `${side(i)}${potLine(p)}` })),
         h('ul', { class: `ph-players${omaha(hand) ? ' ph-four' : ''}` }, [...hand.players].sort((a, b) => b.net - a.net).map(p => {
           const seen = p.cards[0] !== '?';
-          return h('li', null, face(p.pid),
+          return h('li', null,
             h('div', { class: 'ph-who' },
               h('span', { class: 'ph-name' }, p.name, p.button && h('i', { class: 'ph-button', title: 'Dealer button', 'aria-label': 'Dealer button', text: 'D' })),
               h('small', { text: p.hand || (p.folded ? 'Folded' : seen ? '' : 'Did not show') })),

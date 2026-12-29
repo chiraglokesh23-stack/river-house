@@ -793,6 +793,7 @@ class Room:
             total = lifetime.get(s.pid) or {}
             seats.append({
                 'i': i, 'pid': s.pid, 'name': s.name, 'stack': s.stack, 'bet': s.bet,
+                'committed': s.committed,
                 'in_hand': s.in_hand, 'folded': s.folded, 'last': s.last, 'won': s.won,
                 'cards': list(s.cards) if visible else ['?'] * len(s.cards),
                 'shown': s.shown, 'best': s.best,

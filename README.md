@@ -6,6 +6,7 @@ A private poker table for you and your friends, played in the browser. Play chip
 
 - **No-limit hold'em and pot-limit Omaha**, up to nine players, on laptops and phones
 - **Player stats:** VPIP, PFR, 3-bet, C-bet, fold to C-bet, steals, showdowns and more, for each table and for all time
+- **Equity and pot odds** on every street, worked out in your own browser from the cards you can see
 - **Past hands** you can look back at while you play
 - **Host controls:** pause at any moment, give chips to anyone, change the blinds or the game
 - **Tables survive a restart:** a hand in progress is cancelled and its bets are returned
@@ -22,13 +23,14 @@ Then open http://localhost:3000. Add `--lan` to let other devices on your networ
 
 ## Play with friends online
 
-On Windows, install the free tool cloudflared once:
+Install the free tool cloudflared once:
 
 ```
-winget install Cloudflare.cloudflared
+winget install Cloudflare.cloudflared      # Windows
+brew install cloudflared                   # Mac
 ```
 
-Then double-click `start-online.bat`. A link ending in trycloudflare.com appears after a few seconds. Send it to your friends. The link is different each time you start.
+Then double-click `start-online.bat` on Windows or `start-online.command` on a Mac. A link ending in trycloudflare.com appears after a few seconds. Send it to your friends. The link is different each time you start.
 
 Anyone with the link can open the site, so share it only with people you want to play with.
 
