@@ -34,7 +34,8 @@
     const names = new Map(hand.players.map(p => [p.pid, p.name]));
     const pot = () => [...paid.values()].reduce((a, b) => a + b, 0);
     const streets = [];
-    for (let k = 0; k < 4 && hand.board.length >= BOARD[k]; k++) {
+    const out = hand.boards ? hand.shared : hand.board.length;      // each run has a section of its own
+    for (let k = 0; k < 4 && out >= BOARD[k]; k++) {
       const street = { name: STREETS[k], board: hand.board.slice(0, BOARD[k]), fresh: k ? BOARD[k - 1] : 0, pot: pot(), acts: [], back: null };
       const bets = new Map();
       for (const [when, pid, text] of hand.acts) {
@@ -218,25 +219,34 @@
     return el;
   }));
 
+  // replaceChildren would write lists and missing parts out as text.
+  const nodes = (...parts) => parts.flat().filter(Boolean);
+
   function fillRow({ hand, row }) {
     const me = hand.players.find(p => p.pid === mine), win = summary(hand);
     row.setAttribute('aria-label', `Hand ${hand.no}${omaha(hand) ? ', Omaha' : ''}. ${win.text}${win.hand ? ` with ${lower(win.hand)}` : ''}. ${me ? `Your result ${signed(me.net)}` : 'You were not dealt in'}`);
-    row.replaceChildren(
+    row.replaceChildren(...nodes(
       h('span', { class: 'ph-top' },
         h('span', { class: 'ph-no' }, `Hand ${hand.no}`, omaha(hand) && h('span', { class: 'ph-game', text: 'Omaha' })),
         h('span', { class: `ph-net ${me ? tone(me.net) : 'ph-none'}`, text: me ? signed(me.net) : 'Not dealt in' })),
       h('span', { class: 'ph-win', text: win.text }),
       win.hand && h('span', { class: 'ph-made', text: win.hand }),
-      hand.board.length ? cards(hand.board) : h('span', { class: 'ph-made', text: 'Ended before the flop' }));
+      hand.boards && h('span', { class: 'ph-made', text: `Run ${hand.boards.length === 2 ? 'twice' : 'three times'}` }),
+      hand.board.length ? (hand.boards || [hand.board]).map(b => cards(b)) : h('span', { class: 'ph-made', text: 'Ended before the flop' })));
   }
 
   function fillDetail() {
     stale = false;
-    const { hand } = open, { streets } = replay(hand);
+    ui.body.replaceChildren(...detail(open.hand, mine));
+  }
+
+  // One hand from start to finish, as seen by the player with the id `mine`.
+  function detail(hand, mine) {
+    const { streets } = replay(hand);
     const me = hand.players.find(p => p.pid === mine);
     const result = !me ? 'You were not dealt in.' : me.net > 0 ? `You won ${num(me.net)}.` : me.net < 0 ? `You lost ${num(-me.net)}.` : 'You broke even.';
-    const side = i => hand.pots.length < 2 ? '' : i ? `Side pot${hand.pots.length > 2 ? ' ' + i : ''}: ` : 'Main pot: ';
-    ui.body.replaceChildren(
+    const potLines = pots => pots.map((p, i) => h('p', { class: 'ph-win', text: (pots.length < 2 ? '' : i ? `Side pot${pots.length > 2 ? ' ' + i : ''}: ` : 'Main pot: ') + potLine(p) }));
+    return nodes(
       h('h3', { class: 'ph-title', tabindex: '-1', text: `Hand ${hand.no}` }),
       h('p', { class: 'ph-sub' }, `${omaha(hand) ? 'Pot-limit Omaha, blinds' : 'Blinds'} ${num(hand.sb)}/${num(hand.bb)}. `, h('b', { class: me ? tone(me.net) : '', text: result })),
       me && h('div', { class: 'ph-mine' }, h('span', { text: 'Your cards' }), cards(me.cards)),
@@ -246,9 +256,13 @@
         s.acts.length ? h('ol', { class: 'ph-acts' }, s.acts.map(a => h('li', { class: a.pid === mine ? 'ph-me' : null }, h('b', { text: a.name }), ` ${a.text}`)))
           : h('p', { class: 'ph-quiet', text: 'No betting. The players left were all in.' }),
         s.back && h('p', { class: 'ph-quiet', text: `${s.back.name} gets ${num(s.back.amount)} back, as nobody matched it.` }))),
+      ...(hand.boards || []).map((b, k) => h('section', { class: 'ph-street' },
+        h('div', { class: 'ph-head' }, h('h4', { text: `Run ${k + 1}` })),
+        cards(b, i => i < hand.shared ? 'ph-old' : ''),
+        ...potLines(hand.pots.filter(p => p.run === k + 1)))),
       h('section', { class: 'ph-street' },
         h('div', { class: 'ph-head' }, h('h4', { text: 'Result' }), h('span', { class: 'ph-pot', text: `Pot ${num(hand.total)}` })),
-        ...hand.pots.map((p, i) => h('p', { class: 'ph-win', text: `${side(i)}${potLine(p)}` })),
+        ...(hand.boards ? [] : potLines(hand.pots)),
         h('ul', { class: `ph-players${omaha(hand) ? ' ph-four' : ''}` }, [...hand.players].sort((a, b) => b.net - a.net).map(p => {
           const seen = p.cards[0] !== '?';
           return h('li', null,
@@ -309,5 +323,5 @@
     mark = null;
   }
 
-  window.PastHands = { update, replay };
+  window.PastHands = { update, replay, detail };
 })();

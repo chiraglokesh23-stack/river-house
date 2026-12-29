@@ -8,3 +8,8 @@ __pycache__/
 *.pyc
 *.log
 .env
+
+# The trained hold'em bot, made by noregrets/setup.sh.
+noregrets/work*/
+noregrets/bot
+noregrets/*.bin

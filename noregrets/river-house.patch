@@ -1,0 +1,1083 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index fe6d52d..cf99df1 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -531,6 +531,15 @@ version = "2.8.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "88904434abc2901f197fe8cc55f0445e7ded921dba5911dad2e2b39b48e663c4"
+ 
++[[package]]
++name = "memmap2"
++version = "0.9.12"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
++dependencies = [
++ "libc",
++]
++
+ [[package]]
+ name = "mimalloc"
+ version = "0.1.52"
+@@ -602,6 +611,7 @@ dependencies = [
+  "clap",
+  "dashmap",
+  "indicatif",
++ "memmap2",
+  "mimalloc",
+  "rand",
+  "rayon",
+diff --git a/Cargo.toml b/Cargo.toml
+index b1f79f6..446e9ec 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -18,6 +18,7 @@ ureq = { version = "2", features = ["json"] }
+ bincode = "1.3"
+ indicatif = "0.17"
+ toml = "0.8"
++memmap2 = "0.9"
+ 
+ [profile.release]
+ lto = true
+diff --git a/src/abstraction.rs b/src/abstraction.rs
+index 7624901..f7d9b03 100644
+--- a/src/abstraction.rs
++++ b/src/abstraction.rs
+@@ -339,6 +339,9 @@ pub struct Abstraction {
+     pub centroids: Option<Centroids>,
+     /// Exact-key memo (hot path: one packed-u64 lookup per visit).
+     cache: DashMap<u64, u16, ahash::RandomState>,
++    /// Entries in `cache`. Its own `len()` locks every shard, which stalls
++    /// all training threads once the cache is full and each miss asks for it.
++    cached: std::sync::atomic::AtomicUsize,
+     /// Suit-canonical memo, consulted only on exact-cache misses so the
+     /// expensive Monte Carlo work runs once per isomorphism class (up to
+     /// 24 suit relabelings share one entry).
+@@ -366,6 +369,7 @@ impl Abstraction {
+             centroids,
+             cache: DashMap::with_hasher(ahash::RandomState::new()),
+             canon: DashMap::with_hasher(ahash::RandomState::new()),
++            cached: std::sync::atomic::AtomicUsize::new(0),
+             river_boards: DashMap::with_hasher(ahash::RandomState::new()),
+             strat: None,
+         }
+@@ -564,9 +568,7 @@ impl Abstraction {
+         let ckey = canonical_cards_key(hole, board);
+         if let Some(b) = self.canon.get(&ckey) {
+             let b = *b;
+-            if self.cache.len() < self.cfg.cache_cap {
+-                self.cache.insert(key, b);
+-            }
++            self.remember(key, b);
+             return b;
+         }
+         let nb = self.cfg.postflop_buckets;
+@@ -615,15 +617,20 @@ impl Abstraction {
+                 ((eq * nb as f64) as u16).min(nb - 1)
+             }
+         };
+-        if self.cache.len() < self.cfg.cache_cap {
+-            self.cache.insert(key, b);
+-        }
++        self.remember(key, b);
+         if self.canon.len() < self.cfg.cache_cap {
+             self.canon.insert(ckey, b);
+         }
+         b
+     }
+ 
++    fn remember(&self, key: u64, b: u16) {
++        use std::sync::atomic::Ordering::Relaxed;
++        if self.cached.load(Relaxed) < self.cfg.cache_cap && self.cache.insert(key, b).is_none() {
++            self.cached.fetch_add(1, Relaxed);
++        }
++    }
++
+     /// Exact river bucket via a per-board table: suit-canonicalize the
+     /// board, build (once) the exact-equity bucket of EVERY hole combo on
+     /// it with the O(N) showdown sweep, then look up the hole through the
+diff --git a/src/bot.rs b/src/bot.rs
+index 7507bc6..543b142 100644
+--- a/src/bot.rs
++++ b/src/bot.rs
+@@ -219,7 +219,7 @@ impl Policy {
+         let bucket = self.abs.bucket(h.hole(p), h.board(), rng);
+         let street = h.street() as usize;
+         LOOKUPS[street].fetch_add(1, Ordering::Relaxed);
+-        if let Some(s) = self.blueprint.get(bucket, hist) {
++        if let Some(s) = self.blueprint.get_menu(bucket, hist, acts.len()) {
+             if s.len() == acts.len() {
+                 let probs: Vec<f64> = s.iter().map(|&x| x as f64).collect();
+                 let total: f64 = probs.iter().sum();
+diff --git a/src/cfr.rs b/src/cfr.rs
+index 7c04677..b7a3a36 100644
+--- a/src/cfr.rs
++++ b/src/cfr.rs
+@@ -11,22 +11,48 @@
+ use crate::abstraction::{AbsAction, AbsConfig, Abstraction, Centroids, TOKEN_LEAF, TOKEN_STREET_SEP};
+ use crate::cards::fresh_deck;
+ use crate::engine::{Hand, HandConfig, PlayerAction, Street, MAX_PLAYERS};
++use crate::compact::hash_key;
+ use dashmap::DashMap;
+ use rand::rngs::SmallRng;
+ use rand::seq::SliceRandom;
+ use rand::{Rng, SeedableRng};
+ use rayon::prelude::*;
+ use serde::{Deserialize, Serialize};
++use std::borrow::Cow;
+ use std::collections::HashMap;
+ use std::sync::atomic::{AtomicU64, Ordering};
+ use std::sync::Arc;
+ 
+ pub type InfoKey = Box<[u8]>;
+ 
++/// Regrets then strategy sums, packed as f32 in one allocation. Together with
++/// hashed keys this takes about a third of the memory of two `Vec<f64>`s, which
++/// is what lets a 16 GB computer train a useful blueprint.
+ #[derive(Clone, Serialize, Deserialize)]
+-pub struct Node {
+-    pub regret: Vec<f64>,
+-    pub strat: Vec<f64>,
++pub struct Node(Box<[f32]>);
++
++impl Node {
++    fn new(n: usize) -> Node {
++        Node(vec![0.0; 2 * n].into_boxed_slice())
++    }
++    pub fn regret(&self) -> &[f32] {
++        &self.0[..self.0.len() / 2]
++    }
++    pub fn strat(&self) -> &[f32] {
++        &self.0[self.0.len() / 2..]
++    }
++    fn regret_mut(&mut self) -> &mut [f32] {
++        let n = self.0.len() / 2;
++        &mut self.0[..n]
++    }
++    fn strat_mut(&mut self) -> &mut [f32] {
++        let n = self.0.len() / 2;
++        &mut self.0[n..]
++    }
++}
++
++fn wide(v: &[f32]) -> Vec<f64> {
++    v.iter().map(|&x| x as f64).collect()
+ }
+ 
+ #[derive(Debug, Clone)]
+@@ -166,7 +192,14 @@ pub struct RnrCfg {
+ pub struct Trainer {
+     pub abs: Arc<Abstraction>,
+     pub cfg: TrainConfig,
+-    nodes: DashMap<InfoKey, Node, ahash::RandomState>,
++    /// Keyed by `compact::hash_key` of the infoset key.
++    nodes: DashMap<u64, Node, ahash::RandomState>,
++    node_total: AtomicU64,
++    /// Once this many infosets are stored, new ones are played uniformly and not
++    /// remembered, so memory stays bounded however long training runs.
++    pub max_nodes: u64,
++    /// Key infosets with `spot_key` (blueprint training only).
++    pub by_spot: bool,
+     iters_done: AtomicU64,
+     leaf: Option<LeafCfg>,
+     /// CFR+ mode (regrets floored at 0). Used for online subgame solves;
+@@ -264,12 +297,77 @@ pub fn make_key(bucket: u16, hist: &[u8]) -> InfoKey {
+     k.into_boxed_slice()
+ }
+ 
++/// Blueprint key for tables of three or more: what a player would say about
++/// the spot, not the exact order of every fold and call before it. Lines that
++/// differ only in that share an entry, so each entry gets far more practice.
++///
++/// Before the flop: seat, raise sizes, who raised last, callers since, players
++/// left, and what this player did last. After it: raise sizes before the flop,
++/// who has the initiative, how many saw the flop and are left, this player's
++/// place among them, and every action since the flop. Relies on equal stacks,
++/// where the next player to act is always the next one still in the hand.
++pub fn spot_key(bucket: u16, hist: &[u8], n: usize, menu: usize) -> Vec<u8> {
++    const FOLD: u8 = 0;
++    const CALL: u8 = 1;
++    let mut live = [false; MAX_PLAYERS];
++    live[..n].fill(true);
++    let mut own = [0u8; MAX_PLAYERS]; // 0 nothing yet, 1 called, 2 raised
++    let next = |live: &[bool; MAX_PLAYERS], from: usize| (from..from + n).map(|i| i % n).find(|&i| live[i]).unwrap_or(0);
++    let mut at = next(&live, 2); // seats count from the small blind
++    let mut key = Vec::with_capacity(16 + hist.len());
++    let (mut raiser, mut callers) = (n, 0u8);
++    let flop = hist.iter().position(|&t| t == TOKEN_STREET_SEP);
++    for &t in &hist[..flop.unwrap_or(hist.len())] {
++        match t {
++            FOLD => live[at] = false,
++            CALL => {
++                own[at] = 1;
++                callers = (callers + 1).min(2);
++            }
++            size => {
++                own[at] = 2;
++                (raiser, callers) = (at, 0);
++                key.push(size);
++            }
++        }
++        at = next(&live, at + 1);
++    }
++    let count = |live: &[bool; MAX_PLAYERS]| live.iter().filter(|&&l| l).count() as u8;
++    key.push(255);
++    let Some(flop) = flop else {
++        key.extend([at as u8, raiser as u8, callers, count(&live), own[at], menu as u8, bucket as u8, (bucket >> 8) as u8]);
++        return key;
++    };
++    let saw = count(&live).min(4);
++    at = next(&live, 0);
++    for &t in &hist[flop + 1..] {
++        if t == TOKEN_STREET_SEP {
++            at = next(&live, 0);
++            continue;
++        }
++        if t == FOLD {
++            live[at] = false;
++        }
++        at = next(&live, at + 1);
++    }
++    let left = count(&live);
++    let place = live[..at].iter().filter(|&&l| l).count() as u8;
++    let lead = if raiser == at { 1 } else if raiser < n && live[raiser] { 2 } else { 0 };
++    let bucket = if left > 2 { bucket / 2 } else { bucket };
++    key.extend([saw, left.min(4), place, lead, menu as u8, bucket as u8]);
++    key.extend(&hist[flop..]);
++    key
++}
++
+ impl Trainer {
+     pub fn new(abs: Arc<Abstraction>, cfg: TrainConfig) -> Self {
+         Trainer {
+             abs,
+             cfg,
+             nodes: DashMap::with_hasher(ahash::RandomState::new()),
++            node_total: AtomicU64::new(0),
++            max_nodes: u64::MAX,
++            by_spot: false,
+             iters_done: AtomicU64::new(0),
+             leaf: None,
+             plus: false,
+@@ -472,20 +570,33 @@ impl Trainer {
+             &heap_key
+         };
+ 
++        let id = if self.by_spot {
++            hash_key(&spot_key(bucket, hist, h.num_players(), n))
++        } else {
++            hash_key(key)
++        };
++
+         // Snapshot sigma without holding the shard lock during recursion.
+         let mut sigma_buf = [0.0f64; MAX_ACTS];
+         let mut regrets_buf = [0.0f64; MAX_ACTS];
+         {
+             let snapshot = |node: &Node, sb: &mut [f64], rb: &mut [f64]| {
+-                regret_matching_into(&node.regret, sb);
+-                rb.copy_from_slice(&node.regret);
++                for (r, &x) in rb.iter_mut().zip(node.regret()) {
++                    *r = x as f64;
++                }
++                regret_matching_into(rb, sb);
+             };
+-            match self.nodes.get(key) {
++            match self.nodes.get(&id) {
+                 Some(node) => snapshot(&node, &mut sigma_buf[..n], &mut regrets_buf[..n]),
++                None if self.node_total.load(Ordering::Relaxed) >= self.max_nodes => {
++                    // Check or call, as play does where it has no entry.
++                    let call = acts.iter().position(|&a| a == AbsAction::CheckCall).unwrap_or(0);
++                    sigma_buf[call] = 1.0;
++                }
+                 None => {
+-                    let node = self.nodes.entry(InfoKey::from(key)).or_insert_with(|| Node {
+-                        regret: vec![0.0; n],
+-                        strat: vec![0.0; n],
++                    let node = self.nodes.entry(id).or_insert_with(|| {
++                        self.node_total.fetch_add(1, Ordering::Relaxed);
++                        Node::new(n)
+                     });
+                     snapshot(&node, &mut sigma_buf[..n], &mut regrets_buf[..n]);
+                 }
+@@ -552,12 +663,12 @@ impl Trainer {
+                 node_util += sigma[i] * utils[i];
+             }
+ 
+-            if let Some(mut node) = self.nodes.get_mut(key) {
++            if let Some(mut node) = self.nodes.get_mut(&id) {
+                 let floor = self.regret_floor();
+                 for i in 0..acts.len() {
+                     if explore[i] {
+-                        node.regret[i] =
+-                            (node.regret[i] + weight * (utils[i] - node_util)).max(floor);
++                        let r = &mut node.regret_mut()[i];
++                        *r = (*r as f64 + weight * (utils[i] - node_util)).max(floor) as f32;
+                     }
+                 }
+             }
+@@ -609,9 +720,9 @@ impl Trainer {
+                 None => sigma,
+             };
+             if !(self.cfg.snapshot_avg && h.street() != Street::Preflop) {
+-                if let Some(mut node) = self.nodes.get_mut(key) {
+-                    for (st, &d) in node.strat.iter_mut().zip(dist) {
+-                        *st += weight * d;
++                if let Some(mut node) = self.nodes.get_mut(&id) {
++                    for (st, &d) in node.strat_mut().iter_mut().zip(dist) {
++                        *st += (weight * d) as f32;
+                     }
+                 }
+             }
+@@ -704,12 +815,9 @@ impl Trainer {
+             let bucket = self.abs.bucket(h.hole(p), h.board(), rng);
+             let key = leaf_key(bucket, hist);
+             let sigma = {
+-                let node = self.nodes.entry(key).or_insert_with(|| Node {
+-                    regret: vec![0.0; LEAF_BIASES],
+-                    strat: vec![0.0; LEAF_BIASES],
+-                });
++                let node = self.nodes.entry(hash_key(&key)).or_insert_with(|| Node::new(LEAF_BIASES));
+                 let mut s = Vec::with_capacity(LEAF_BIASES);
+-                regret_matching(&node.regret, &mut s);
++                regret_matching(&wide(node.regret()), &mut s);
+                 s
+             };
+             *bias = sample_index(&sigma, rng);
+@@ -720,14 +828,11 @@ impl Trainer {
+         }
+ 
+         let bucket = self.abs.bucket(h.hole(traverser), h.board(), rng);
+-        let key = leaf_key(bucket, hist);
++        let key = hash_key(&leaf_key(bucket, hist));
+         let sigma = {
+-            let node = self.nodes.entry(key.clone()).or_insert_with(|| Node {
+-                regret: vec![0.0; LEAF_BIASES],
+-                strat: vec![0.0; LEAF_BIASES],
+-            });
++            let node = self.nodes.entry(key).or_insert_with(|| Node::new(LEAF_BIASES));
+             let mut s = Vec::with_capacity(LEAF_BIASES);
+-            regret_matching(&node.regret, &mut s);
++            regret_matching(&wide(node.regret()), &mut s);
+             s
+         };
+         let mut utils = [0.0f64; LEAF_BIASES];
+@@ -740,8 +845,8 @@ impl Trainer {
+         }
+         if let Some(mut node) = self.nodes.get_mut(&key) {
+             let floor = self.regret_floor();
+-            for (r, &u) in node.regret.iter_mut().zip(&utils) {
+-                *r = (*r + weight * (u - node_util)).max(floor);
++            for (r, &u) in node.regret_mut().iter_mut().zip(&utils) {
++                *r = (*r as f64 + weight * (u - node_util)).max(floor) as f32;
+             }
+         }
+         node_util
+@@ -780,58 +885,42 @@ impl Trainer {
+         h.utilities()[traverser] as f64
+     }
+ 
+-    /// Snapshot mode: add every postflop infoset's current regret-matching
+-    /// strategy into its `strat` accumulator. Called periodically after a
+-    /// warm-up; the exported blueprint is the mean of the snapshots.
+-    /// Returns the number of infosets snapshotted.
+-    pub fn snapshot_strategy(&self) -> usize {
+-        let mut n = 0;
+-        let mut s = Vec::new();
+-        for mut e in self.nodes.iter_mut() {
+-            let postflop = e.key()[2..].contains(&TOKEN_STREET_SEP);
+-            if !postflop {
+-                continue;
+-            }
+-            regret_matching(&e.regret, &mut s);
+-            for (st, &p) in e.strat.iter_mut().zip(&s) {
+-                *st += p;
+-            }
+-            n += 1;
+-        }
+-        n
+-    }
+-
+     /// Normalized average strategy for an infoset, if visited.
+     pub fn avg_strategy(&self, bucket: u16, hist: &[u8]) -> Option<Vec<f64>> {
+         let key = make_key(bucket, hist);
+-        let node = self.nodes.get(&key)?;
+-        normalize(&node.strat)
++        let node = self.nodes.get(&hash_key(&key))?;
++        normalize(&wide(node.strat()))
+     }
+ 
+-    /// Export the (much smaller) normalized average strategy for play.
+-    pub fn to_blueprint(&self) -> Blueprint {
+-        let mut strategies =
+-            StrategyMap::with_capacity_and_hasher(self.nodes.len(), Default::default());
+-        for e in self.nodes.iter() {
+-            if let Some(s) = normalize(&e.value().strat) {
+-                strategies.insert(e.key().to_vec(), s.iter().map(|&x| x as f32).collect());
+-            }
+-        }
+-        Blueprint {
+-            strategies,
+-            iterations: self.iterations(),
+-            num_players: self.cfg.hand.num_players,
+-            abs_cfg: self.abs.cfg.clone(),
+-            centroids: self.abs.centroids.clone(),
+-        }
++    /// Write the average strategy as a compact blueprint; returns how many
++    /// infosets it holds. Infosets never sampled as an opponent have none.
++    pub fn save_compact(&self, path: &str) -> std::io::Result<usize> {
++        let mut keys: Vec<u64> = self
++            .nodes
++            .iter()
++            .filter(|e| e.value().strat().iter().any(|&x| x > 0.0))
++            .map(|e| *e.key())
++            .collect();
++        keys.par_sort_unstable();
++        crate::compact::write(
++            path,
++            &keys,
++            |k| normalize(&wide(self.nodes.get(&k).expect("stored").strat())).unwrap_or_default(),
++            self.iterations(),
++            self.cfg.hand.num_players,
++            self.abs.cfg.clone(),
++            self.abs.centroids.clone(),
++            self.by_spot,
++        )?;
++        Ok(keys.len())
+     }
+ 
+     /// Full checkpoint (regrets + strategy sums) for resuming training.
+     pub fn save_checkpoint(&self, path: &str) -> std::io::Result<()> {
+-        let snapshot: Vec<(Vec<u8>, Node)> = self
++        let snapshot: Vec<(u64, Node)> = self
+             .nodes
+             .iter()
+-            .map(|e| (e.key().to_vec(), e.value().clone()))
++            .map(|e| (*e.key(), e.value().clone()))
+             .collect();
+         let ckpt = Checkpoint {
+             iterations: self.iterations(),
+@@ -851,8 +940,9 @@ impl Trainer {
+         let abs = Abstraction::with_centroids(ckpt.abs_cfg, ckpt.centroids);
+         let t = Trainer::new(Arc::new(abs), cfg);
+         for (k, n) in ckpt.nodes {
+-            t.nodes.insert(k.into_boxed_slice(), n);
++            t.nodes.insert(k, n);
+         }
++        t.node_total.store(t.nodes.len() as u64, Ordering::Relaxed);
+         t.iters_done.store(ckpt.iterations, Ordering::Relaxed);
+         Ok(t)
+     }
+@@ -882,7 +972,7 @@ struct Checkpoint {
+     iterations: u64,
+     abs_cfg: AbsConfig,
+     centroids: Option<Centroids>,
+-    nodes: Vec<(Vec<u8>, Node)>,
++    nodes: Vec<(u64, Node)>,
+ }
+ 
+ fn leaf_key(bucket: u16, hist: &[u8]) -> InfoKey {
+@@ -942,7 +1032,35 @@ pub fn sample_index(probs: &[f64], rng: &mut SmallRng) -> usize {
+ /// Strategy store keyed by (bucket, history) bytes. ahash: `get` runs on
+ /// every decision of every hand everywhere, and the wire format (len +
+ /// entries) is hasher-independent, so existing .bin files stay compatible.
+-pub type StrategyMap = HashMap<Vec<u8>, Vec<f32>, ahash::RandomState>;
++#[derive(Clone, Default, Serialize, Deserialize)]
++#[serde(transparent)]
++pub struct StrategyMap {
++    map: HashMap<Vec<u8>, Vec<f32>, ahash::RandomState>,
++    #[serde(skip)]
++    compact: Option<Arc<crate::compact::Compact>>,
++}
++
++impl StrategyMap {
++    pub fn from_compact(c: Arc<crate::compact::Compact>) -> Self {
++        StrategyMap { map: Default::default(), compact: Some(c) }
++    }
++    pub fn count(&self) -> usize {
++        self.compact.as_ref().map_or(self.map.len(), |c| c.len())
++    }
++}
++
++impl std::ops::Deref for StrategyMap {
++    type Target = HashMap<Vec<u8>, Vec<f32>, ahash::RandomState>;
++    fn deref(&self) -> &Self::Target {
++        &self.map
++    }
++}
++
++impl std::ops::DerefMut for StrategyMap {
++    fn deref_mut(&mut self) -> &mut Self::Target {
++        &mut self.map
++    }
++}
+ 
+ /// The trained average strategy used at the table, together with the card
+ /// abstraction it was trained under (config + k-means centroids), so play
+@@ -957,9 +1075,21 @@ pub struct Blueprint {
+ }
+ 
+ impl Blueprint {
+-    pub fn get(&self, bucket: u16, hist: &[u8]) -> Option<&Vec<f32>> {
++    /// `get` when the number of actions on the menu is known, which files
++    /// keyed by `spot_key` need.
++    pub fn get_menu(&self, bucket: u16, hist: &[u8], menu: usize) -> Option<Cow<'_, [f32]>> {
++        match &self.strategies.compact {
++            Some(c) if c.by_spot => c.get(&spot_key(bucket, hist, self.num_players, menu)).map(Cow::Owned),
++            _ => self.get(bucket, hist),
++        }
++    }
++
++    pub fn get(&self, bucket: u16, hist: &[u8]) -> Option<Cow<'_, [f32]>> {
+         let key = make_key(bucket, hist);
+-        self.strategies.get(key.as_ref() as &[u8])
++        if let Some(c) = &self.strategies.compact {
++            return c.get(&key).map(Cow::Owned);
++        }
++        self.strategies.get(key.as_ref() as &[u8]).map(|v| Cow::Borrowed(v.as_slice()))
+     }
+ 
+     pub fn save(&self, path: &str) -> std::io::Result<()> {
+@@ -968,6 +1098,9 @@ impl Blueprint {
+     }
+ 
+     pub fn load(path: &str) -> std::io::Result<Blueprint> {
++        if let Ok(bp) = crate::compact::load(path) {
++            return Ok(bp);
++        }
+         let f = std::io::BufReader::new(std::fs::File::open(path)?);
+         match bincode::deserialize_from(f) {
+             Ok(bp) => Ok(bp),
+diff --git a/src/compact.rs b/src/compact.rs
+new file mode 100644
+index 0000000..24d09c7
+--- /dev/null
++++ b/src/compact.rs
+@@ -0,0 +1,160 @@
++//! A blueprint file for play on an ordinary computer (added for River House).
++//!
++//! The strategies are stored as a sorted array of 64-bit infoset hashes, an
++//! array of offsets, and one byte per action probability. The file is mapped
++//! into memory, so only the pages play actually touches are ever loaded.
++//!
++//! Layout: magic, meta length, bincode meta, padding to 8, keys (u64 LE),
++//! offsets (u32 LE, one more than there are keys), probabilities (u8).
++
++use crate::abstraction::{AbsConfig, Centroids};
++use crate::cfr::{Blueprint, StrategyMap};
++use serde::{Deserialize, Serialize};
++use std::io::{Error, Read, Result, Write};
++use std::sync::Arc;
++
++const MAGIC: &[u8; 8] = b"RHCOMP03";
++
++#[derive(Serialize, Deserialize)]
++struct Meta {
++    count: u64,
++    bytes: u64,
++    iterations: u64,
++    num_players: usize,
++    abs_cfg: AbsConfig,
++    centroids: Option<Centroids>,
++    by_spot: bool,
++}
++
++/// Fixed-seed 64-bit hash of an infoset key (FNV-1a with a final mix), the
++/// same in every process so it can live in a file.
++#[inline]
++pub fn hash_key(key: &[u8]) -> u64 {
++    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
++    for &b in key {
++        h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3);
++    }
++    h = (h ^ (h >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
++    h = (h ^ (h >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
++    h ^ (h >> 31)
++}
++
++pub struct Compact {
++    map: memmap2::Mmap,
++    keys: usize,
++    offsets: usize,
++    probs: usize,
++    count: usize,
++    pub by_spot: bool,
++}
++
++impl Compact {
++    fn key(&self, i: usize) -> u64 {
++        let at = self.keys + 8 * i;
++        u64::from_le_bytes(self.map[at..at + 8].try_into().unwrap())
++    }
++
++    fn offset(&self, i: usize) -> usize {
++        let at = self.offsets + 4 * i;
++        u32::from_le_bytes(self.map[at..at + 4].try_into().unwrap()) as usize
++    }
++
++    pub fn len(&self) -> usize {
++        self.count
++    }
++
++    pub fn get(&self, key: &[u8]) -> Option<Vec<f32>> {
++        let want = hash_key(key);
++        let (mut lo, mut hi) = (0, self.count);
++        while lo < hi {
++            let mid = (lo + hi) / 2;
++            if self.key(mid) < want {
++                lo = mid + 1;
++            } else {
++                hi = mid;
++            }
++        }
++        if lo == self.count || self.key(lo) != want {
++            return None;
++        }
++        let (a, b) = (self.offset(lo), self.offset(lo + 1));
++        let raw = &self.map[self.probs + a..self.probs + b];
++        let total: f32 = raw.iter().map(|&x| x as f32).sum();
++        (total > 0.0).then(|| raw.iter().map(|&x| x as f32 / total).collect())
++    }
++}
++
++#[allow(clippy::too_many_arguments)]
++/// Write a file from sorted keys; `strategy` gives the average strategy of one.
++pub fn write(
++    path: &str,
++    keys: &[u64],
++    strategy: impl Fn(u64) -> Vec<f64>,
++    iterations: u64,
++    num_players: usize,
++    abs_cfg: AbsConfig,
++    centroids: Option<Centroids>,
++    by_spot: bool,
++) -> Result<()> {
++    let mut offsets = Vec::with_capacity(keys.len() + 1);
++    let mut probs: Vec<u8> = Vec::with_capacity(keys.len() * 3);
++    for &k in keys {
++        offsets.push(u32::try_from(probs.len()).map_err(Error::other)?);
++        probs.extend(strategy(k).iter().map(|p| (p * 255.0).round() as u8));
++    }
++    offsets.push(u32::try_from(probs.len()).map_err(Error::other)?);
++    let meta = bincode::serialize(&Meta {
++        count: keys.len() as u64,
++        bytes: probs.len() as u64,
++        iterations,
++        num_players,
++        abs_cfg,
++        centroids,
++        by_spot,
++    })
++    .map_err(Error::other)?;
++    // Written beside the target and renamed, so a half-written file is never used.
++    let part = format!("{path}.part");
++    let mut f = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&part)?);
++    f.write_all(MAGIC)?;
++    f.write_all(&(meta.len() as u64).to_le_bytes())?;
++    f.write_all(&meta)?;
++    f.write_all(&vec![0u8; meta.len().next_multiple_of(8) - meta.len()])?;
++    for k in keys {
++        f.write_all(&k.to_le_bytes())?;
++    }
++    for o in &offsets {
++        f.write_all(&o.to_le_bytes())?;
++    }
++    f.write_all(&probs)?;
++    f.into_inner().map_err(|e| e.into_error())?.sync_all()?;
++    std::fs::rename(part, path)
++}
++
++pub fn load(path: &str) -> Result<Blueprint> {
++    let mut f = std::fs::File::open(path)?;
++    let mut head = [0u8; 16];
++    f.read_exact(&mut head)?;
++    if &head[..8] != MAGIC {
++        return Err(Error::other("not a compact blueprint"));
++    }
++    let meta_len = u64::from_le_bytes(head[8..].try_into().unwrap()) as usize;
++    // SAFETY: the file is private to the game and replaced by rename, never edited in place.
++    let map = unsafe { memmap2::Mmap::map(&f)? };
++    let keys = 16 + meta_len.next_multiple_of(8);
++    let meta: Meta = bincode::deserialize(map.get(16..16 + meta_len).ok_or_else(|| Error::other("cut short"))?)
++        .map_err(Error::other)?;
++    let count = meta.count as usize;
++    let offsets = keys + 8 * count;
++    let probs = offsets + 4 * (count + 1);
++    if map.len() != probs + meta.bytes as usize {
++        return Err(Error::other("the file is cut short"));
++    }
++    Ok(Blueprint {
++        strategies: StrategyMap::from_compact(Arc::new(Compact { map, keys, offsets, probs, count, by_spot: meta.by_spot })),
++        iterations: meta.iterations,
++        num_players: meta.num_players,
++        abs_cfg: meta.abs_cfg,
++        centroids: meta.centroids,
++    })
++}
+diff --git a/src/main.rs b/src/main.rs
+index 3c163ca..620939c 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -7,6 +7,7 @@ mod br;
+ mod cards;
+ mod cfr;
+ mod clone;
++mod compact;
+ mod distill;
+ mod engine;
+ mod eval;
+@@ -17,6 +18,7 @@ mod play;
+ mod portfolio;
+ mod river;
+ mod search;
++mod serve;
+ mod slumbot;
+ mod table;
+ mod turn;
+@@ -163,6 +165,21 @@ enum Cmd {
+         /// Worker threads (default: all cores).
+         #[arg(long)]
+         threads: Option<usize>,
++        /// Stop adding infosets at this many, which bounds memory (about 70 bytes each).
++        #[arg(long, default_value_t = u64::MAX)]
++        max_infosets: u64,
++    },
++    /// Answer decision requests, one JSON object a line (used by River House).
++    Serve {
++        /// Blueprint for three to six players.
++        #[arg(long)]
++        ring: String,
++        /// Blueprint for two players.
++        #[arg(long)]
++        duel: String,
++        /// Solve turns and rivers afresh against one opponent.
++        #[arg(long)]
++        solve: bool,
+     },
+     /// Precompute every canonical flop/turn card bucket for the default
+     /// abstraction into a table that `train --bucket-table` preloads.
+@@ -531,7 +548,11 @@ fn main() {
+             multiway_focus,
+             linear_cap,
+             threads,
++            max_infosets,
+         } => {
++            if snapshot_avg {
++                die("--snapshot-avg needs the original storage, which this build replaces");
++            }
+             if let Some(t) = threads {
+                 rayon::ThreadPoolBuilder::new()
+                     .num_threads(t)
+@@ -560,7 +581,7 @@ fn main() {
+                 linear_cap,
+                 ..TrainConfig::default()
+             };
+-            let trainer = match &resume {
++            let mut trainer = match &resume {
+                 Some(path) => {
+                     let t = Trainer::load_checkpoint(path, train_cfg)
+                         .unwrap_or_else(|e| die(&format!("cannot load checkpoint {path}: {e}")));
+@@ -578,7 +599,7 @@ fn main() {
+                     println!(
+                         "RNR vs clone {path}: {} strategies, p = {rnr_p} \
+                          (adopting the clone's abstraction)",
+-                        clone.strategies.len()
++                        clone.strategies.count()
+                     );
+                     // Adopt the clone's abstraction so bucket/history keys align.
+                     let abs =
+@@ -658,6 +679,8 @@ fn main() {
+                 }
+             }
+             .with_vr(vr_baseline);
++            trainer.max_nodes = max_infosets;
++            trainer.by_spot = players > 2;
+ 
+             println!(
+                 "training {players}-max, {iters} iterations, menu {menu:?}, pruning {}, \
+@@ -683,16 +706,11 @@ fn main() {
+                 iters
+             };
+             let mut done_before = 0u64;
+-            let mut snapshots = 0u32;
+             while done_before < iters {
+                 let this = chunk.min(iters - done_before);
+                 let base = done_before;
+                 trainer.run(this, &|done| pb.set_position(base + done));
+                 done_before += this;
+-                if snapshot_avg && done_before * 10 > iters {
+-                    trainer.snapshot_strategy();
+-                    snapshots += 1;
+-                }
+                 if let Some(path) = &checkpoint {
+                     trainer
+                         .save_checkpoint(path)
+@@ -700,9 +718,6 @@ fn main() {
+                 }
+             }
+             pb.finish();
+-            if snapshot_avg {
+-                println!("postflop blueprint = mean of {snapshots} strategy snapshots");
+-            }
+ 
+             let secs = started.elapsed().as_secs_f64();
+             println!(
+@@ -711,13 +726,16 @@ fn main() {
+                 iters as f64 / secs,
+                 trainer.node_count()
+             );
+-            let bp = trainer.to_blueprint();
+-            bp.save(&out)
++            let kept = trainer
++                .save_compact(&out)
+                 .unwrap_or_else(|e| die(&format!("blueprint save failed: {e}")));
+-            println!(
+-                "blueprint saved to {out} ({} strategies)",
+-                bp.strategies.len()
+-            );
++            println!("blueprint saved to {out} ({kept} strategies)");
++        }
++
++        Cmd::Serve { ring, duel, solve } => {
++            // An empty file stands for a blueprint that has not been trained.
++            let trained = std::fs::metadata(&ring).is_ok_and(|m| m.len() > 0);
++            serve::serve(trained.then(|| quiet_policy(&ring)), quiet_policy(&duel), solve)
+         }
+ 
+         Cmd::BucketTable {
+@@ -1285,7 +1303,7 @@ fn main() {
+             println!("blueprint: {blueprint}");
+             println!("  trained iterations: {}", bp.iterations);
+             println!("  players: {}", bp.num_players);
+-            println!("  infosets: {}", bp.strategies.len());
++            println!("  infosets: {}", bp.strategies.count());
+             // Street distribution: count separator tokens after the 2 bucket bytes.
+             let mut by_street = [0u64; 4];
+             for k in bp.strategies.keys() {
+@@ -1372,7 +1390,7 @@ fn load_strat_ctx(path: &str) -> abstraction::StratCtx {
+     }
+     println!(
+         "previous blueprint for strategic fingerprints: {} infosets ({} buckets)",
+-        bp.strategies.len(),
++        bp.strategies.count(),
+         bp.abs_cfg.postflop_buckets
+     );
+     let abs = Abstraction::with_centroids(bp.abs_cfg.clone(), bp.centroids.clone());
+@@ -1383,6 +1401,13 @@ fn load_strat_ctx(path: &str) -> abstraction::StratCtx {
+     }
+ }
+ 
++/// `load_policy` without the chatter: standard output carries only answers.
++fn quiet_policy(path: &str) -> Policy {
++    let bp = Blueprint::load(path).unwrap_or_else(|e| die(&format!("cannot load '{path}': {e}")));
++    let abs = Abstraction::with_centroids(bp.abs_cfg.clone(), bp.centroids.clone());
++    Policy::new(bp, Arc::new(abs))
++}
++
+ fn load_policy(path: &str) -> Policy {
+     load_policy_strat(path, None)
+ }
+@@ -1396,7 +1421,7 @@ fn load_policy_strat(path: &str, strat_prev: Option<&str>) -> Policy {
+     let strategic = bp.centroids.as_ref().is_some_and(|c| c.is_strategic());
+     println!(
+         "loaded blueprint: {} infosets from {} iterations ({} card buckets, {:?} menu, {})",
+-        bp.strategies.len(),
++        bp.strategies.count(),
+         bp.iterations,
+         bp.abs_cfg.postflop_buckets,
+         bp.abs_cfg.menu,
+diff --git a/src/serve.rs b/src/serve.rs
+new file mode 100644
+index 0000000..dace4d1
+--- /dev/null
++++ b/src/serve.rs
+@@ -0,0 +1,191 @@
++//! Decisions for River House: one JSON request a line on stdin, one JSON
++//! answer a line on stdout. Each request carries the whole hand so far, seen
++//! from the seat that has to act, so nothing is remembered between requests.
++//!
++//! Seats are listed from the small blind to the button (heads-up: big blind,
++//! then button). A table of three to five is played as a six-handed one whose
++//! first players folded, which is how the blueprint has met those spots.
++
++use crate::abstraction::AbsAction;
++use crate::bot::{fallback_stats, Policy, SearchParams, SearchSession};
++use crate::cards::{fresh_deck, parse_card};
++use crate::cfr::{sample_index, TrainConfig};
++use crate::engine::{Hand, HandConfig, PlayerAction, Street};
++use crate::search::RangeTracker;
++use crate::table::Table;
++use rand::rngs::SmallRng;
++use rand::seq::SliceRandom;
++use rand::SeedableRng;
++use serde::{Deserialize, Serialize};
++use std::io::{BufRead, Write};
++
++#[derive(Deserialize)]
++struct Request {
++    id: u64,
++    stacks: Vec<u32>,
++    sb: u32,
++    bb: u32,
++    hero: usize,
++    hole: Vec<String>,
++    board: Vec<String>,
++    /// [seat, "fold" | "call" | "raise", amount raised to]. A check is a call.
++    acts: Vec<(usize, String, u32)>,
++    /// How much more often than the blueprint to fold, call and raise.
++    bias: [f64; 3],
++    /// Time for solving after the flop. 0 plays the blueprint alone.
++    ms: u64,
++}
++
++#[derive(Serialize, Default)]
++struct Answer {
++    id: u64,
++    kind: String,
++    to: u32,
++    all_in: bool,
++    /// False when the blueprint has never met this spot and only guessed.
++    known: bool,
++    error: Option<String>,
++}
++
++/// Actions the strategy takes this rarely are training noise, so drop them.
++const NOISE: f64 = 0.05;
++/// Stack the blueprints were trained with, in big blinds.
++const TRAINED_DEPTH: u32 = 100;
++
++fn decide(ring: Option<&Policy>, duel: &Policy, solve: bool, q: &Request, rng: &mut SmallRng) -> Result<Answer, String> {
++    let given = q.stacks.len();
++    if !(2..=6).contains(&given) || q.hero >= given || q.hole.len() != 2 || q.bb == 0 {
++        return Err("bad table".into());
++    }
++    let (n, pad, policy) = if given == 2 { (2, 0, duel) } else { (6, 6 - given, ring.ok_or("no blueprint for this many")?) };
++    let seat = |i: usize| if i < 2 { i } else { i + pad };
++    // Whole multiples keep every bet exact while pot fractions stay accurate.
++    let unit = 100u32.div_ceil(q.bb);
++    let chips = |x: u32| x.checked_mul(unit).filter(|&c| c < 1 << 29).ok_or("too many chips");
++    let (sb, bb) = (chips(q.sb)?, chips(q.bb)?);
++    let hero = seat(q.hero);
++
++    let card = |s: &String| parse_card(s).ok_or(format!("bad card {s}"));
++    let hole = q.hole.iter().map(card).collect::<Result<Vec<_>, _>>()?;
++    let board = q.board.iter().map(card).collect::<Result<Vec<_>, _>>()?;
++    // Nobody else's cards are known here, so the rest of the deck is random.
++    let mut rest: Vec<u8> = fresh_deck().into_iter().filter(|c| !hole.contains(c) && !board.contains(c)).collect();
++    rest.shuffle(rng);
++    let mut deck = [0u8; 52];
++    for (at, slot) in deck.iter_mut().enumerate() {
++        *slot = if at / 2 == hero {
++            hole[at % 2]
++        } else if (2 * n..2 * n + board.len()).contains(&at) {
++            board[at - 2 * n]
++        } else {
++            rest.pop().ok_or("a card appears twice")?
++        };
++    }
++
++    // The shadow hand, used for blueprint lookups, has the stacks it trained with.
++    let button = n - 1;
++    let trained = HandConfig { num_players: n, stack: TRAINED_DEPTH * bb, sb: bb / 2, bb };
++    let mut table = Table::new(&trained, button, deck);
++    let mut stacks = vec![trained.stack; n];
++    for (i, &s) in q.stacks.iter().enumerate() {
++        stacks[seat(i)] = chips(s)?;
++    }
++    table.real = Hand::new_with_stacks(&HandConfig { sb, ..trained.clone() }, button, deck, &stacks);
++    table.round.real = table.real.clone();
++
++    let search = solve && q.ms > 0;
++    let mut tracker = RangeTracker::new(n).with_widening();
++    let mut acts: Vec<(usize, PlayerAction)> = (0..pad).map(|i| (2 + i, PlayerAction::Fold)).collect();
++    for (i, kind, to) in &q.acts {
++        if *i >= given {
++            return Err("bad seat".into());
++        }
++        acts.push((seat(*i), match kind.as_str() {
++            "fold" => PlayerAction::Fold,
++            "call" => PlayerAction::CheckCall,
++            "raise" => PlayerAction::RaiseTo(chips(*to)?),
++            _ => return Err("bad action".into()),
++        }));
++    }
++    let ranges = search && board.len() >= 3;
++    for (who, act) in acts {
++        if table.real.is_terminal() || table.real.to_act() != who {
++            return Err("the hands went out of step".into());
++        }
++        let seen = table.real.board().len();
++        if ranges {
++            let a = table.map_concrete(act, &policy.abs);
++            tracker.observe(who, a, &table.shadow, &table.hist, &policy.blueprint, &policy.abs);
++        }
++        table.apply_concrete(act, &policy.abs);
++        if table.real.board().len() > seen {
++            tracker.exclude(&table.real.board()[seen..].to_vec());
++        }
++    }
++    let real = &table.real;
++    if real.is_terminal() || real.to_act() != hero || real.board() != board {
++        return Err("the hands went out of step".into());
++    }
++
++    let guesses = || fallback_stats().iter().map(|s| s.1).sum::<u64>();
++    let before = guesses();
++    let (menu, mut probs) = if ranges && real.street() != Street::Preflop {
++        let params = SearchParams { time_ms: q.ms, adaptive: true, ..SearchParams::default() };
++        let train = TrainConfig { hand: trained, ..TrainConfig::default() };
++        policy.search_dist(real, &table.shadow, &table.hist, params, &train, Some(&tracker),
++                           Some(&mut SearchSession::new()), Some(&table.round), rng)
++    } else {
++        policy.blueprint_dist(&table.shadow, &table.hist, rng)
++    };
++    let known = guesses() == before;
++
++    for (p, a) in probs.iter_mut().zip(&menu) {
++        let lean = match a {
++            AbsAction::Fold => q.bias[0],
++            AbsAction::CheckCall => q.bias[1],
++            _ => q.bias[2],
++        };
++        *p = if *p < NOISE { 0.0 } else { *p * lean };
++    }
++    let total: f64 = probs.iter().sum();
++    if !(total > 0.0) {
++        return Err("no action to choose".into());
++    }
++    probs.iter_mut().for_each(|p| *p /= total);
++    let choice = menu[sample_index(&probs, rng)];
++
++    let mut out = Answer { id: q.id, known, ..Answer::default() };
++    match choice {
++        AbsAction::Fold => out.kind = "fold".into(),
++        AbsAction::CheckCall => out.kind = "call".into(),
++        _ if real.raise_bounds().is_none() => out.kind = "call".into(),
++        a => {
++            out.kind = "raise".into();
++            out.all_in = a == AbsAction::AllIn;
++            if let PlayerAction::RaiseTo(x) = policy.abs.concrete(real, a) {
++                out.to = (x + unit / 2) / unit;
++            }
++        }
++    }
++    Ok(out)
++}
++
++/// `solve` allows solving turns and rivers afresh. It reads the other hand by
++/// assuming the blueprint's play, and cost more than it won against players who
++/// play differently, so it is off by default.
++pub fn serve(ring: Option<Policy>, duel: Policy, solve: bool) {
++    let mut rng = SmallRng::from_os_rng();
++    println!("ready");
++    for line in std::io::stdin().lock().lines() {
++        let Ok(line) = line else { break };
++        let answer = match serde_json::from_str::<Request>(&line) {
++            Err(e) => Answer { error: Some(e.to_string()), ..Answer::default() },
++            // A panic inside a solver costs this one decision, not the table.
++            Ok(q) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decide(ring.as_ref(), &duel, solve, &q, &mut rng)))
++                .unwrap_or_else(|_| Err("the solver failed".into()))
++                .unwrap_or_else(|e| Answer { id: q.id, error: Some(e), ..Answer::default() }),
++        };
++        println!("{}", serde_json::to_string(&answer).expect("plain data"));
++        let _ = std::io::stdout().flush();
++    }
++}

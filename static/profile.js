@@ -24,7 +24,7 @@
       ['PFR', 'Raised before the flop.', b => b.pfr, played],
       chance('threebet', '3-bet', 'Re-raised when someone had already raised.'),
       chance('fold_3bet', 'Fold to 3-bet', 'Raised first, then folded to a re-raise.'),
-      chance('steal', 'Steal', 'Raised from late position or the small blind after everyone folded.'),
+      chance('steal', 'Steal', 'First to raise, from late position or the small blind.'),
       chance('fold_steal', 'Fold to steal', 'Folded a blind to a steal raise.')
     ]],
     ['After the flop', [
@@ -44,17 +44,15 @@
     return h('tr', {},
       h('th', { scope: 'row', class: 'pf-stat' },
         h('span', { class: 'pf-name', text: name }), h('span', { class: 'pf-why', text: why })),
-      h('td', { class: `pf-value ${tone}`.trim(), text: value }),
-      h('td', { class: 'pf-sample', text: sample }));
+      h('td', { class: `pf-value ${tone}`.trim() }, value, sample && h('small', { text: sample })));
   }
 
   function group(title, rows) {
-    return h('table', { class: 'pf-table' },
+    return h('div', { class: 'pf-card' }, h('table', { class: 'pf-table' },
       h('caption', { text: title }),
       h('thead', { class: 'pf-hidden' }, h('tr', {},
-        h('th', { scope: 'col', text: 'Stat' }), h('th', { scope: 'col', text: 'Value' }),
-        h('th', { scope: 'col', text: 'Sample' }))),
-      h('tbody', {}, ...rows));
+        h('th', { scope: 'col', text: 'Stat' }), h('th', { scope: 'col', text: 'Value' }))),
+      h('tbody', {}, ...rows)));
   }
 
   const counted = (made, chances) => num(chances) > 0 ? `${whole(made)} of ${whole(chances)}` : 'None yet';
@@ -71,15 +69,16 @@
       }
       return group(title, rows);
     });
-    const hands = num(b.hands), rate = hands ? num(b.net_bb100) / hands : 0;
-    const tone = v => v > 0 ? 'pf-up' : v < 0 ? 'pf-down' : '';
-    tables.push(group('Results', [
-      row('Hands', 'Hands dealt in.', whole(hands), ''),
-      row('Net chips', 'Chips won minus chips lost.', signed(b.net), '', tone(num(b.net))),
-      row('BB/100', 'Big blinds won or lost per 100 hands.', hands ? signed(rate, 1) : DASH, '', tone(rate)),
-      row('Biggest pot', 'Most chips won in one hand.', whole(b.best_pot), '')
-    ]));
     return tables;
+  }
+
+  const tone = v => v > 0 ? 'pf-up' : v < 0 ? 'pf-down' : '';
+  function headline(b) {
+    const hands = num(b.hands), rate = hands ? num(b.net_bb100) / hands : 0;
+    return [['Hands', whole(hands)], ['Net chips', signed(b.net), tone(num(b.net))],
+      ['BB/100', hands ? signed(rate, 1) : DASH, tone(rate), 'Big blinds won or lost per 100 hands'],
+      ['Biggest pot', whole(b.best_pot), '', 'Most chips won in one hand']]
+      .map(([name, value, cls, title]) => h('div', { title: title || null }, h('dt', { text: name }), h('dd', { class: cls || null, text: value })));
   }
 
   // The ranges below only suit hold'em. Normal Omaha play is looser, so it gets no label.
@@ -100,7 +99,7 @@
     return n < MIN_HANDS ? `${count} The numbers are still rough until about ${MIN_HANDS}.` : count;
   }
 
-  let dialog, title, label, body, request = 0;
+  let dialog, title, label, body, remove, more, request = 0;
 
   function build() {
     title = h('h2', { class: 'pf-title', id: 'pf-title' });
@@ -109,7 +108,9 @@
     dialog = h('dialog', { class: 'pf-dialog', 'aria-labelledby': 'pf-title' },
       h('header', { class: 'pf-head' },
         h('div', { class: 'pf-who' }, title, label),
-        h('button', { type: 'button', class: 'pf-close', text: 'Close', onclick: () => dialog.close() })),
+        more = h('button', { type: 'button', class: 'pf-close', text: 'Full analysis', onclick: () => { dialog.close(); Analysis.open(); } }),
+        remove = h('button', { type: 'button', class: 'pf-close pf-remove', text: 'Remove from table' }),
+        h('button', { type: 'button', class: 'pf-close', autofocus: true, text: 'Close', onclick: () => dialog.close() })),
       body);
     dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
     dialog.addEventListener('close', () => { request++; });
@@ -141,7 +142,7 @@
     let game = books[wanted] ? wanted : !hands('holdem') && hands('omaha') ? 'omaha' : 'holdem';
     let scope = firstScope(game);
     const summary = h('p', { class: 'pf-note', 'aria-live': 'polite' });
-    const tables = h('div', { class: 'pf-groups' });
+    const top = h('dl', { class: 'pf-top' }), tables = h('div', { class: 'pf-groups' });
     const games = choice('Which game', Object.entries(GAMES),
       key => { if (key !== game) { game = key; scope = firstScope(key); paint(); } });
     const scopes = choice('Which hands to count', [['table', 'This table'], ['life', 'All time']],
@@ -153,17 +154,24 @@
       scopes.mark(scope);
       setLabel(style(b, game));
       summary.textContent = note(b, scope, game);
+      top.replaceChildren(...headline(b));
       tables.replaceChildren(...groups(b));
     }
     title.textContent = data.name;
     body.replaceChildren(
       h('div', { class: 'pf-bar' }, ...(books.omaha ? [games.el] : []), scopes.el, summary),
-      tables);
+      top, tables);
     paint();
   }
   async function open(playerId, roomCode, game) {
     if (!dialog) build();
     const mine = ++request;
+    more.hidden = !window.Analysis || playerId !== me?.id;    // everyone sees only their own
+    remove.hidden = !roomCode || !canRemove(playerId);        // for the host only
+    remove.onclick = async () => {
+      const seat = state?.seats.find(x => x.pid === playerId);
+      if (!seat || await removePlayer(seat)) dialog.close();
+    };
     title.textContent = 'Player stats';
     setLabel('');
     body.replaceChildren(h('p', { class: 'pf-state', role: 'status', text: 'Loading stats\u2026' }));
