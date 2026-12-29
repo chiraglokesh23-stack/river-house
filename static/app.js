@@ -205,6 +205,7 @@ $('fan')?.append(...['Th', 'Js', 'Qd', 'Kc', 'Ah'].map(c => card(c)));
 
 let state = null, loopId = 0, poll = null;
 let deadline = null;            // when the player to act runs out of time
+let nextAt = null, lap = null, lapKey = '';      // when the next hand starts, and the green line that shows it
 let seenBoard, seenTurn, seenVote, reminded, cheered, centreKey, actionKey, chipsKey;
 let seats, panel, shownLog, ahead, auto;
 
@@ -273,6 +274,7 @@ const nameAt = (s, i) => s.seats.find(x => x.i === i)?.name ?? 'A player';
 function render(s) {
   state = s;
   deadline = s.left === null || s.paused ? null : performance.now() + s.left * 1000;
+  nextAt = s.next ? performance.now() + s.next.left * 1000 : null;
   const planned = playAhead(s);
   $('title').replaceChildren(h('b', { text:s.name }), h('span', { text:`${GAMES[s.game] || "Hold'em"} · ${num(s.sb)}/${num(s.bb)}` }),
     h('code', { title:'Table code', text:s.code }));
@@ -281,6 +283,7 @@ function render(s) {
   $('pause').classList.toggle('main', !!s.paused);
   $('game').classList.toggle('is-paused', !!s.paused);
   drawCentre(s);
+  drawLap(s);
   drawSeats(s);
   drawActions(s);
   drawOdds(s);
@@ -309,6 +312,24 @@ function render(s) {
 }
 
 const PAUSED = 'Paused by the host';
+
+// The line round the table that fills up, clockwise from the top, until the next hand is dealt.
+function drawLap(s) {
+  const key = s.next ? [s.code, s.hand_no, !!s.paused].join() : '';
+  if (key === lapKey) return;
+  lapKey = key;
+  lap?.cancel();
+  lap = null;
+  $('lap').classList.toggle('on', !!key);
+  if (!key) return;
+  const line = $('lap').firstElementChild, { width } = line.getBBox();
+  // The outline of a rounded box begins where its top left corner ends, so move the start to the middle.
+  const start = (50 - parseFloat(getComputedStyle(line).rx)) * width / line.getTotalLength();
+  line.style.strokeDashoffset = -start;
+  lap = line.animate([{ strokeDasharray:'0 100' }, { strokeDasharray:'100 0' }], { duration:s.next.limit * 1000, fill:'both' });
+  lap.currentTime = (s.next.limit - s.next.left) * 1000;
+  if (s.paused) lap.pause();
+}
 
 function drawCentre(s) {
   const key = JSON.stringify([s.phase, s.paused, s.resuming, s.hand_no, s.pot, s.board, s.boards, s.result, s.running, s.seats.length < 2]);
@@ -482,6 +503,8 @@ function timer(s) {
 
 // Shows the last ten seconds as a number, and nudges me once when my own time is running low.
 function tick() {
+  const count = nextAt !== null && document.querySelector('#actions .count');
+  if (count && !state.paused) count.textContent = Math.max(1, Math.ceil((nextAt - performance.now()) / 1000));
   if (!state || state.left === null) return;
   const left = Math.max(0, Math.ceil(state.paused ? state.left : (deadline - performance.now()) / 1000));
   const box = document.querySelector('.seat.turn .secs');
@@ -626,7 +649,7 @@ function drawActions(s) {
   const turnKey = JSON.stringify([s.hand_no, s.seq]);
   const keep = s.paused && s.turn === s.me && actionKey === turnKey;      // paused in the middle of my decision
   const key = rules || keep ? turnKey : JSON.stringify([s.phase, s.paused, s.resuming, s.seq, s.turn, auto, s.hint, p.stack, p.sitout, p.topup, p.extra,
-    p.shown, p.in_hand, s.running, s.host, s.seats.length, s.vote?.chosen, s.boards?.length, plan && [owed(s), ahead?.kind]]);
+    p.shown, p.in_hand, !!s.next, s.running, s.host, s.seats.length, s.vote?.chosen, s.boards?.length, plan && [owed(s), ahead?.kind]]);
   const box = $('actions');
   if (key !== actionKey) {
     actionKey = key;
@@ -676,8 +699,15 @@ function drawVote(s, box) {
 
 function drawWaiting(s, p, plan, box) {
   if (s.vote && !s.paused) return drawVote(s, box);
-  const buttons = [];
-  if (s.phase === 'waiting' && !s.running && s.host === me.id)
+  const buttons = [], shownAt = performance.now();
+  if (s.next && !s.paused && s.host === me.id)
+    buttons.push(h('button', { class:p.stack || p.topup || p.extra ? 'main' : '', 'data-key':'next', onclick:async e => {
+      if (performance.now() - shownAt < 250) return;      // a tap meant for the button that was here before
+      const button = e.currentTarget;
+      button.disabled = true;
+      if (!await send('next', { hand:s.hand_no })) button.disabled = false;
+    } }, 'Start next hand'));
+  if ((s.phase === 'waiting' || s.phase === 'done') && !s.running && s.host === me.id)
     buttons.push(h('button', { class:'main', disabled:s.seats.length < 2, onclick:() => send('run', { on:true }) }, 'Start the game'));
   if (p.sitout) buttons.push(h('button', { class:'main', onclick:() => send('sit', { out:false }) }, "I'm back"));
   const inPlay = p.in_hand && !p.folded && (s.phase === 'betting' || s.phase === 'runout');
@@ -691,13 +721,17 @@ function drawWaiting(s, p, plan, box) {
   else if (s.turn === s.me) text = 'Playing the choice you made';
   else if (s.phase === 'betting') text = `Waiting for ${nameAt(s, s.turn)}`;
   else if (s.phase === 'runout') text = s.boards?.length ? `All in. Dealing run ${s.boards.length} of ${s.runs}` : 'All in. Dealing the rest of the board';
-  else if (s.phase === 'done') text = 'Next hand in a moment';
+  else if (s.next) text = 'Next hand in ';
+  else if (s.phase === 'done') text = s.running ? 'Waiting for another player with chips' : 'The game stops here';
   else if (s.seats.length < 2) text = 'Tap Invite and send the link to your friends';
   else if (!s.running && s.host !== me.id) text = `Waiting for ${s.ledger.find(x => x.pid === s.host)?.name ?? 'the host'} to start the game`;
   else if (s.running) text = 'Waiting for another player with chips';
-  const notes = [text,
+  const notes = [
     p.topup && 'Your new chips arrive before the next hand', p.extra && `The host is giving you ${num(p.extra)} chips after this hand`];
-  refill(box, h('div', null, h('p', { text:notes.filter(Boolean).join('. ') })), plan ? planButtons(s) : '', h('div', null, buttons));
+  refill(box, h('div', null, h('p', null, text,
+    // screen readers hear the line once, not every second
+    s.next && !s.paused && [h('span', { class:'count', 'aria-live':'off', text:Math.max(1, Math.ceil(s.next.left)) }), ' s'],
+    notes.filter(Boolean).map((note, i) => (text || i ? '. ' : '') + note))), plan ? planButtons(s) : '', h('div', null, buttons));
 }
 
 function decision(s, r) {

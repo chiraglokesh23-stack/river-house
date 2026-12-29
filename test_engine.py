@@ -460,6 +460,66 @@ class Omaha(unittest.TestCase):
         self.assertEqual((r.game, {c['hands'] for c in r.omaha_table_stats.values()}), ('omaha', {1}))
 
 
+class NextHand(unittest.TestCase):
+    def over(self, stacks=(1000, 1000, 1000)):
+        r = table(list(stacks), button=0)
+        while r.phase == 'betting':
+            r.act(r.seats[r.turn].pid, 'fold')
+        return r
+
+    def wait(self, r, seconds):
+        r.now += seconds
+        for s in r.seats.values():
+            s.seen = r.now
+        r.tick()
+
+    def test_starts_by_itself_after_fifteen_seconds(self):
+        r = self.over()
+        self.assertEqual(r.view('p1')['next'], {'left': 15, 'limit': 15})
+        self.wait(r, 14)
+        self.assertEqual((r.phase, r.view('p1')['next']['left']), ('done', 1))
+        self.wait(r, 1)
+        self.assertEqual((r.phase, r.hand_no, r.view('p1')['next']), ('betting', 2, None))
+
+    def test_host_starts_it_at_once(self):
+        r = self.over()
+        with self.assertRaisesRegex(GameError, 'Only the host'):
+            r.deal_next('p1', 1)
+        r.deal_next('p0', 1)
+        self.assertEqual((r.phase, r.hand_no), ('betting', 2))
+        with self.assertRaises(GameError):          # a second tap, in the middle of the hand
+            r.deal_next('p0', 1)
+        while r.phase == 'betting':
+            r.act(r.seats[r.turn].pid, 'fold')
+        with self.assertRaises(GameError):          # a late one, after it
+            r.deal_next('p0', 1)
+
+    def test_pause_stops_the_countdown(self):
+        r = self.over()
+        self.wait(r, 5)
+        r.pause('p0', True)
+        self.wait(r, 100)
+        self.assertEqual((r.phase, r.view('p0')['next']['left']), ('done', 10))
+        with self.assertRaisesRegex(GameError, 'paused'):
+            r.deal_next('p0', 1)
+        r.pause('p0', False)
+        self.assertEqual(r.view('p0')['next']['left'], 10)
+
+    def test_no_countdown_without_a_next_hand(self):
+        r = self.over()
+        r.set_running('p0', False)
+        self.assertIsNone(r.view('p0')['next'])
+        with self.assertRaises(GameError):
+            r.deal_next('p0', 1)
+        r = self.over((1000, 1000))
+        r.seats[1].stack = 0
+        self.assertIsNone(r.view('p0')['next'])
+        r.request_topup('p1')                       # the new chips arrive in time
+        self.assertIsNotNone(r.view('p0')['next'])
+        r.deal_next('p0', 1)
+        self.assertEqual((r.phase, r.hand_no), ('betting', 2))
+
+
 class Pause(unittest.TestCase):
     def wait(self, r, seconds):
         for _ in range(int(seconds)):
@@ -510,7 +570,7 @@ class Pause(unittest.TestCase):
         self.wait(r, 60)
         self.assertEqual((r.phase, r.hand_no), ('done', 1))
         r.pause('p0', False)
-        self.wait(r, 4)
+        self.wait(r, 15)
         self.assertEqual((r.phase, r.hand_no), ('betting', 2))
 
     def test_table_talk_goes_on_while_paused(self):
@@ -544,7 +604,7 @@ class Pause(unittest.TestCase):
         r = table([1000] * 2, button=0)
         r.act('p0', 'fold')
         r.set_running('p0', False)
-        self.wait(r, 5)
+        self.wait(r, 15)
         self.assertEqual(r.phase, 'waiting')
         r.pause('p0', True)
         r.set_running('p0', True)

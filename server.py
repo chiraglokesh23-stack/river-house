@@ -417,6 +417,8 @@ def room_do(code, pid, body):
                 room.add_bot(pid, body.get('style'))
             elif kind == 'run':
                 room.set_running(pid, switch('on'))
+            elif kind == 'next':
+                room.deal_next(pid, body.get('hand'))
             elif kind == 'blinds':
                 room.set_blinds(pid, body.get('sb'), body.get('bb'))
             elif kind == 'game':
