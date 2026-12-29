@@ -462,21 +462,12 @@ kbd{margin-right:6px;padding:1px 6px;border-radius:5px;background:var(--raised);
   .cloth::after{inset:10px}
   #lap{--gap:4px}
   #lap rect{rx:46%;ry:34%;stroke-width:4px}
-  #centre{top:44%;--w:clamp(30px,8.8cqw,60px)}
-  /* up to seven seats leave a gap wide enough for a big board, at a height that depends on how many there are */
-  #stage:not([data-seats="8"],[data-seats="9"]) #centre:not(:has(.runs)){top:var(--gap,47%);--w:min(13.6cqw,8cqh)}
-  #stage:is([data-seats="3"],[data-seats="6"]){--gap:52%}
-  #stage[data-seats="4"]{--gap:34%}
-  #stage[data-seats="4"] #centre:not(:has(.runs)){--w:min(12cqw,8cqh)}
-  #stage[data-seats="5"]{--gap:44%}
-  #stage[data-seats="7"]{--gap:38%}
-  #stage:not([data-seats="8"],[data-seats="9"]) .result:not(.many,:empty){max-width:62cqw;font-size:.8125rem}
-  #stage:not([data-seats="8"],[data-seats="9"]) .board:has(.hit){gap:6px}
+  #centre{top:47%;--w:min(13.6cqw,8cqh)}
   .halt{padding:6px 12px;font-size:.8125rem}
-  .result:not(:empty){max-width:38cqw;padding:6px 8px;font-size:.75rem;line-height:1.35}
+  .result:not(:empty){max-width:62cqw;padding:6px 12px;font-size:.8125rem;line-height:1.35}
   /* the board stays put and the line grows upward, narrow enough to pass between the side seats */
   .line{position:absolute;bottom:calc(100% + 10px);left:50%;transform:translateX(-50%);flex-direction:column;gap:8px;width:max-content}
-  .board,.board:has(.hit){gap:4px}
+  .board,.board:has(.hit){gap:5px}
   #centre:has(.runs){top:46.5%;--w:clamp(28px,8.4cqw,52px)}
   .result.many:not(:empty){max-width:43cqw;padding:4px 10px;font-size:.72rem}
   .result.many b:not(.sum){display:inline-block;max-width:8ch;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
@@ -538,14 +529,32 @@ html:has(#game:not([hidden])){overscroll-behavior:none}
   #centre:has(.runs) .line{order:1}
   .result.many .with{display:none}
 }
-/* a small phone: with four or seven seats the gaps are too short for a big board, so it sits between the side seats */
-@container (max-height:560px) and (max-width:620px){
-  #centre:has(.runs){top:47.5%;--w:clamp(26px,7.6cqw,46px)}
-  #centre:has(.fan){--w:clamp(24px,6.7cqw,40px)}
-  #centre:has(.runs) .line{bottom:calc(100% + 6px)}
-  .result.many:not(:empty){padding:3px 8px;font-size:.6875rem;line-height:1.3}
-  #stage:is([data-seats="4"],[data-seats="7"]) #centre:not(:has(.runs)){top:47%;--w:8.6cqw}
-  #stage:is([data-seats="4"],[data-seats="7"]) .result:not(.many,:empty){max-width:44cqw;font-size:.75rem}
+/* a phone held upright: the board stands just above my cards, in the same place for any number of players */
+@container (max-width:620px){
+  #centre{--mine:calc(99% - 200px);top:min(57%,var(--mine) - var(--w)*.68);--w:min(13.6cqw,9cqh)}
+  #centre:has(.runs){top:min(67%,var(--mine));transform:translate(-50%,-100%);--w:clamp(26px,min(8.4cqw,6.2cqh),52px)}
+  #stage:not([data-seats="2"],[data-seats="3"],[data-seats="5"]) .result:not(.many,:empty){max-width:46cqw}
+  .result+.halt{display:none}      /* the play button and the line below the table say it already */
+  .card:is(.hit,.used){transform:none}
+  #actions p{text-wrap:balance}
+}
+@container (max-height:520px) and (max-width:620px){
+  #centre:not(:has(.runs)){--w:min(11cqw,8.4cqh)}
+  #stage:not([data-seats="2"],[data-seats="3"],[data-seats="5"]) #centre:not(:has(.runs)){--w:min(9.2cqw,8.4cqh)}
+  /* several runs need the height, so my cards shrink for them, and the results stay on top of any plate they reach */
+  #stage:has(.runs) .seat.me:not(.four){--w:46px}
+  #stage #centre:has(.runs){--mine:calc(99% - 178px);--w:clamp(24px,min(6.6cqw,5.8cqh),40px);z-index:2}
+  #stage:has(.seat.me.four) #centre:has(.runs){--mine:calc(99% - 172px)}
+  #centre:has(.runs) .line{bottom:calc(100% + 4px)}
+  .result.many:not(:empty){padding:3px 8px;font-size:.6875rem;line-height:1.25}
+}
+/* the shortest phones, or one with the browser's bars showing: my cards give up some height */
+@container (max-height:430px) and (max-width:620px){
+  .seat.me:not(.four){--w:46px}
+  #stage #centre{--mine:calc(99% - 178px)}
+  #stage:has(.seat.me.four) #centre{--mine:calc(99% - 172px)}
+  .line{bottom:calc(100% + 4px)}
+  .pot,.result:not(:empty){padding-block:2px}
 }
 @container (max-height:520px) and (max-width:620px){.seat:not(.me) .plate .hud,.seat:not(.me) .plate:has(.hand) .stack{display:none}}
 @media (prefers-reduced-motion:reduce){

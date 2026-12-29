@@ -380,11 +380,13 @@ function runLine(s, wins, k, fresh) {
     sum(wins.reduce((all, w) => all + w[1], 0)), h('span', { class:'with', text:` with ${wins[0][2].toLowerCase()}` }));
 }
 
-// Left-hand seats as [x, y] percentages for crowded tables, going clockwise from me.
-// The right side mirrors them, and a table of eight adds one seat at the top.
+// Left-hand seats as [x, y] percentages, going clockwise from me. The right side mirrors them, and an even
+// number of players adds one seat at the top. A phone keeps the middle free, so the board has the same place at
+// every table: the others sit in pairs above it and beside my cards.
 const SLOTS = {
   wide:   { 7:[[27,80],[9,50],[30,17]], 8:[[27,80],[9,50],[25,19]], 9:[[27,80],[9,60],[11,29],[34,17]] },
-  narrow: { 7:[[17,79],[12.5,51],[30,14]], 8:[[17,80],[12.5,55],[16,29]], 9:[[17,80],[12.5,57],[13,34],[36,12.5]] }
+  narrow: { 2:[], 3:[[20,20]], 4:[[13,31]], 5:[[12.5,79],[22,18]], 6:[[12.5,79],[13,33]], 7:[[12.5,79],[12.5,37],[32,13]],
+    8:[[12.5,79],[12.5,36],[16,14]], 9:[[12.5,79],[12.5,37],[12.5,15],[37.5,12]] }
 };
 
 function place(k, n, narrow) {
@@ -392,7 +394,7 @@ function place(k, n, narrow) {
   if (k === 0) return [50, 99];       // my seat stands on the bottom edge, with room for big cards
   if (!left) {
     const angle = Math.PI / 2 + k * 2 * Math.PI / n;
-    return [50 + Math.cos(angle) * (narrow ? 37 : 41), (narrow ? 48 : 49.5) + Math.sin(angle) * (narrow ? 36 : 33)];
+    return [50 + Math.cos(angle) * 41, 49.5 + Math.sin(angle) * 33];
   }
   if (k <= left.length) return left[k - 1];
   if (n - k > left.length) return [50, narrow ? 13 : 17];
@@ -405,7 +407,7 @@ function drawSeats(s) {
   const gone = p => p.leaving && p.i !== s.me && (p.folded || !p.in_hand);      // the server keeps the seat until the hand ends
   const around = [...s.seats.slice(at), ...s.seats.slice(0, at)].filter(p => !gone(p));    // me at the bottom, then clockwise
   const narrow = $('stage').clientWidth < 620;
-  $('stage').dataset.seats = around.length;       // on a phone the board sits in the widest gap between them
+  $('stage').dataset.seats = around.length;
   const next = new Map();
   const nodes = around.map((p, k) => {
     const turn = s.turn === p.i;
@@ -468,7 +470,7 @@ function drawSeat(s, p, turn, narrow, [x, y]) {
   const status = !p.online ? 'Offline' : p.leaving ? 'Last hand' : p.extra ? `+${num(p.extra)} next hand`
     : p.topup ? 'Buying chips' : p.sitout ? 'Sitting out' : p.stack === 0 && !p.in_hand ? 'Out of chips' : '';
   const done = s.phase === 'done', four = p.cards.length === 4, made = done && p.hand;
-  const hand = made ? (narrow && !isMe ? made.split(',')[0].replace(/ runs$| to the .*/, '') : made) : isMe && p.in_hand && !p.folded && s.hint;
+  const hand = made ? (narrow && !isMe ? made.split(',')[0].replace(/ runs$| to the .*/, '').replace(/^.*-high (\w)/, (_, c) => c.toUpperCase()) : made) : isMe && p.in_hand && !p.folded && s.hint;
   const draw = isMe && !done && hand ? draws(s.game, p.cards, s.board, hand) : '';
   const seat = h('div', { class:`seat${isMe ? ' me' : ''}${four ? ' four' : ''}${four && p.shown ? ' open' : ''}${p.shown ? ' shown' : ''}${turn ? ' turn' : ''}${p.won ? ' win' : ''}${p.folded || (!p.in_hand && s.phase !== 'waiting') ? ' out' : ''}` },
     h('div', { class:'does' },
@@ -485,7 +487,7 @@ function drawSeat(s, p, turn, narrow, [x, y]) {
       turn && timer(s),
       turn && h('span', { class:'secs', 'aria-hidden':'true', hidden:true })));
   seat.style.left = x + '%';
-  seat.style.top = y + '%';
+  seat.style.top = narrow && !isMe ? `max(${y}%, 72px)` : y + '%';      // a short phone must not cut off the top seats
   return seat;
 }
 
@@ -683,7 +685,7 @@ function freeze(box, on) {
 }
 
 function stopped(s) {
-  if (s.turn === null) return 'The game is paused. Nothing moves until the host resumes it';
+  if (s.turn === null) return s.host === me.id ? 'Paused. Press play at the top to carry on' : 'Paused until the host carries on';
   const who = s.turn === s.me ? 'You are' : `${nameAt(s, s.turn)} is`;
   return `Timers are stopped. ${who} next, ${Math.ceil(s.left)} seconds left`;
 }
