@@ -123,7 +123,7 @@
 /* hands */
 .an-review{margin-inline:-8px}
 .an-review button{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:16px;width:100%;padding:8px;border-color:transparent;background:none;text-align:left}
-.an-review button:hover{background:var(--raised)}
+@media (hover:hover) and (pointer:fine){.an-review button:hover{background:var(--raised)}}
 .an-review b{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .an-cards{display:flex;gap:3px;--w:30px}
 .an-hand{max-width:640px}

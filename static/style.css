@@ -47,20 +47,28 @@ body{background:var(--bg);color:var(--ink);font:400 14px/1.5 var(--sans);-webkit
 h1,h2,h3,h4,p{margin:0}
 h1,h2{line-height:1.15}
 button,input,select{font:inherit;color:inherit}
-button{background:var(--raised);border:1px solid var(--line);border-radius:var(--r-m);padding:8px 14px;font-weight:500;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}
-button:hover:not(:disabled){background:var(--hover);border-color:var(--edge)}
-button:active:not(:disabled){background:var(--active)}
+button{background:var(--raised);border:1px solid var(--line);border-radius:var(--r-m);padding:8px 14px;font-weight:500;cursor:pointer;transition:background-color .18s,border-color .18s,color .18s,box-shadow .18s,opacity .18s,transform .18s}
+@media (hover:hover) and (pointer:fine){button:hover:not(:disabled){background:var(--hover);border-color:var(--edge)}}
 button:disabled{color:var(--faint);opacity:.6;cursor:default}
 button.main{border-color:transparent;background:var(--accent);color:var(--on-accent);font-weight:600}
-button.main:hover:not(:disabled){border-color:transparent;background:var(--accent-hi)}
+@media (hover:hover) and (pointer:fine){button.main:hover:not(:disabled){border-color:transparent;background:var(--accent-hi)}}
 button.main:disabled{background:var(--active);color:var(--muted)}
 button.fold:not(:disabled){color:var(--red)}
 button.call:not(:disabled){color:var(--dir)}
-button.fold:hover:not(:disabled){background:color-mix(in srgb,var(--red) 16%,var(--raised));border-color:color-mix(in srgb,var(--red) 40%,transparent)}
+@media (hover:hover) and (pointer:fine){button.fold:hover:not(:disabled){background:color-mix(in srgb,var(--red) 16%,var(--raised));border-color:color-mix(in srgb,var(--red) 40%,transparent)}}
 button.link{background:none;border:0;border-radius:var(--r-s);padding:4px 6px;font-weight:500;text-decoration:underline;text-decoration-color:var(--edge);text-underline-offset:4px}
-button.link:hover{text-decoration-color:currentColor}
+@media (hover:hover) and (pointer:fine){button.link:hover{text-decoration-color:currentColor}}
+/* Pressing looks the same with a finger and a mouse: it shows at once and fades out on release. The press class comes
+   from app.js, for touch. Hover styles are only for a real pointer, because on a touch screen they stay lit after the finger has gone. */
+html{-webkit-tap-highlight-color:transparent}
+button,label,summary{touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+button:is(:active,.press):not(:disabled){background:var(--active);transition-duration:0s}
+button.main:is(:active,.press):not(:disabled){background:color-mix(in srgb,var(--accent) 82%,#000)}
+button.fold:is(:active,.press):not(:disabled){background:color-mix(in srgb,var(--red) 26%,var(--raised));border-color:color-mix(in srgb,var(--red) 50%,transparent)}
+button.link:is(:active,.press):not(:disabled){background:none;opacity:.6}
+.touch :focus-visible:not(input,select){outline:0}
 input,select{width:100%;background:var(--well);border:1px solid var(--edge);border-radius:var(--r-m);padding:8px 12px;caret-color:var(--accent);transition:border-color .12s,box-shadow .12s}
-input:hover,select:hover{border-color:#FFFFFF3D}
+@media (hover:hover) and (pointer:fine){input:hover,select:hover{border-color:#FFFFFF3D}}
 input::placeholder{color:var(--faint)}
 input[type=number]{font-variant-numeric:tabular-nums;appearance:textfield;-moz-appearance:textfield}
 input::-webkit-inner-spin-button{appearance:none}
@@ -74,10 +82,11 @@ input:not([type=radio],[type=range]):focus-visible{outline:0;border-color:var(--
 
 /* choices that belong together sit in one well, with the chosen one raised */
 .join,.pf-switch,.ph-filters{display:flex;gap:2px;padding:3px;border-radius:10px;background:var(--well);box-shadow:inset 0 0 0 1px var(--line)}
-:is(.join,.pf-switch,.ph-filters)>:is(button,label){flex:1 1 auto;border:0;border-radius:7px;background:none;color:var(--muted);font-weight:500;text-align:center;transition:background-color .12s,color .12s}
-:is(.join,.pf-switch,.ph-filters)>:is(button,label):hover:not(:disabled){background:var(--raised);color:var(--ink)}
+:is(.join,.pf-switch,.ph-filters)>:is(button,label){flex:1 1 auto;border:0;border-radius:7px;background:none;color:var(--muted);font-weight:500;text-align:center;transition:background-color .18s,color .18s,box-shadow .18s,transform .18s}
+@media (hover:hover) and (pointer:fine){:is(.join,.pf-switch,.ph-filters)>:is(button,label):hover:not(:disabled){background:var(--raised);color:var(--ink)}}
 :is(.join,.pf-switch,.ph-filters)>button[aria-pressed=true],.join>label:has(:checked),
 :is(.join,.pf-switch,.ph-filters)>button[aria-pressed=true]:hover:not(:disabled),.join>label:has(:checked):hover{background:var(--active);color:var(--white);box-shadow:0 1px 2px #0008,inset 0 1px 0 #FFFFFF0F}
+:is(.join,.pf-switch,.ph-filters)>:is(button,label):is(:active,.press):not(:disabled){background:var(--active);color:var(--white);transition-duration:0s}
 .join>label{position:relative;display:grid;place-items:center;flex-basis:0;cursor:pointer}
 .join>label:has(:focus-visible){outline:2px solid var(--accent);outline-offset:1px}
 .join input{position:absolute;inset:0;margin:0;opacity:0;cursor:pointer}
@@ -111,7 +120,7 @@ input:not([type=radio],[type=range]):focus-visible{outline:0;border-color:var(--
 .hello{display:flex;align-items:center;gap:4px;padding:12px 12px 12px 24px;border-bottom:1px solid var(--line)}
 .hello b{flex:1;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hello button{padding:6px 10px;border-color:transparent;background:none;color:var(--muted);font-size:.8125rem}
-.hello button:hover:not(:disabled){border-color:transparent;color:var(--ink)}
+@media (hover:hover) and (pointer:fine){.hello button:hover:not(:disabled){border-color:transparent;color:var(--ink)}}
 #resume{display:flex;justify-content:space-between;align-items:center;width:calc(100% - 48px);height:48px;margin:20px 24px 0;padding:0 16px;text-align:left}
 #resume::after{content:"";width:7px;height:7px;border:solid;border-width:2px 2px 0 0;transform:rotate(45deg)}
 #rooms form{display:grid;gap:16px;padding:20px 24px 24px}
@@ -130,7 +139,8 @@ input:not([type=radio],[type=range]):focus-visible{outline:0;border-color:var(--
 #create .main{margin-top:4px}
 /* with a table to go back to, that is the main button and this one steps down */
 #resume:not([hidden])~#create .main:not(:disabled){border-color:var(--edge);background:var(--raised);color:var(--ink)}
-#resume:not([hidden])~#create .main:hover:not(:disabled){background:var(--hover)}
+@media (hover:hover) and (pointer:fine){#resume:not([hidden])~#create .main:hover:not(:disabled){background:var(--hover)}}
+#resume:not([hidden])~#create .main:is(:active,.press):not(:disabled){background:var(--active)}
 @media (max-width:900px){
   #lobby{grid-template-columns:minmax(0,1fr);gap:28px;align-items:start;padding:28px 16px}
   .scene{position:absolute;inset:0 0 auto;height:410px;-webkit-mask-image:linear-gradient(#000 82%,#0000);mask-image:linear-gradient(#000 82%,#0000)}
@@ -147,15 +157,18 @@ input:not([type=radio],[type=range]):focus-visible{outline:0;border-color:var(--
 header{grid-column:1/-1;display:flex;align-items:center;gap:4px;height:56px;padding:0 12px 0 20px;border-bottom:1px solid var(--line);background:var(--panel)}
 :where(#game>header) button{flex:none;display:grid;place-items:center;width:36px;height:36px;padding:0;border-color:transparent;background:none;color:var(--muted);font-size:.75rem;font-weight:600}
 #game>header #leave:not(:hover){color:var(--muted)}
-#game>header button:hover:not(:disabled){color:var(--ink);border-color:transparent}
+@media (hover:hover) and (pointer:fine){#game>header button:hover:not(:disabled){color:var(--ink);border-color:transparent}}
 :where(#game>header) button[hidden]{display:none}
 #game>header .main,#game>header .main:hover{background:var(--gold);color:#241900}
 :where(#game>header) svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 #game>header .lit,#game>header .lit:hover{background:var(--active);color:var(--accent)}
 #game>header .muted{color:var(--faint)}
 #game>header #invite{display:flex;align-items:center;gap:8px;width:auto;margin:0 8px;padding:0 14px 0 11px;border-color:var(--edge);background:var(--raised);color:var(--ink);font-size:.8125rem}
-#game>header #invite:hover{background:var(--hover)}
-#game>header #leave:hover{color:var(--red)}
+@media (hover:hover) and (pointer:fine){#game>header #invite:hover{background:var(--hover)}}
+@media (hover:hover) and (pointer:fine){#game>header #leave:hover{color:var(--red)}}
+#game>header button:is(:active,.press):not(:disabled,.main){background:var(--active);color:var(--white)}
+#game>header #invite:is(:active,.press){background:var(--active)}
+#game>header .main:is(:active,.press){background:color-mix(in srgb,var(--gold) 82%,#000)}
 #pause:not(.main) .on,#pause.main .off,#sound:not(.muted) .off,#sound.muted .on,.phone-only{display:none}
 .title{flex:1;min-width:0;display:flex;align-items:baseline;gap:12px;font-weight:400;white-space:nowrap}
 .title b{overflow:hidden;text-overflow:ellipsis;font-size:.9375rem;font-weight:600;letter-spacing:-.01em}
@@ -181,22 +194,26 @@ header{grid-column:1/-1;display:flex;align-items:center;gap:4px;height:56px;padd
 .pot{display:flex;align-items:baseline;gap:8px;padding:4px 14px;border-radius:99px;background:#0005;color:#C9D6CE;font-size:.8125rem;white-space:nowrap}
 .pot b{color:var(--white);font-size:1.0625rem;font-weight:600;line-height:1.4;font-variant-numeric:tabular-nums}
 .board{display:flex;gap:6px;min-height:calc(var(--w)*1.36)}
-/* an all-in run several times: cards everyone shares stand beside the runs, which overlap like a fan */
-#centre:has(.runs){top:44.5%;gap:8px;--w:clamp(30px,min(6.2cqw,7.8cqh),58px)}
+/* an all-in run several times: cards everyone shares stand beside the runs, one row for each */
+#centre:has(.runs){top:47%;gap:8px;--w:clamp(30px,min(6.2cqw,7.8cqh),58px)}
 
 .board.runs{align-items:center;gap:10px}
-.stack{display:grid}
-.stack .card+.card{margin-top:calc(var(--w)*-.76)}
-.stack .card{box-shadow:0 -1px 0 1px #0003}
-.stack .card b{top:calc(var(--w)*.09);left:calc(var(--w)*.1)}
-.stack .card .pip{top:calc(var(--w)*.15);left:auto;right:calc(var(--w)*.09);width:calc(var(--w)*.25)}
+.stack{display:grid;gap:max(7px,calc(var(--w)*.16))}
+/* three rows only fit overlapped: each covers the foot of the one above, below its rank and suit */
+.stack.fan{gap:0}
+.stack.fan .card+.card{margin-top:calc(var(--w)*-.3)}
+.stack.fan .card{box-shadow:0 -1px 4px #0004,0 2px 6px #0003}
+#centre:has(.fan){--w:clamp(30px,min(5.6cqw,6.7cqh),52px)}
 .runs .card.hit{box-shadow:inset 0 0 0 2px var(--gold),0 0 0 1px var(--gold);transform:none}
+.runs .fan .card.hit{box-shadow:inset 0 0 0 max(2px,calc(var(--w)*.06)) var(--gold),0 -1px 4px #0004}
 .card.blank{visibility:hidden}
 .result:not(:empty){max-width:min(62cqw,560px);padding:7px 16px;border-radius:var(--r-l);background:#080B09E0;box-shadow:inset 0 0 0 1px var(--line),var(--lift);font-size:.875rem;line-height:1.45;text-wrap:balance;animation:rise .25s ease-out}
 .result b{font-weight:600;color:var(--white)}
 .result .sum{color:var(--gold);font-variant-numeric:tabular-nums}
 @keyframes rise{from{opacity:0;transform:translateY(6px)}}
-.result.many:not(:empty){max-width:min(66cqw,620px);padding:4px 14px;font-size:.8125rem;line-height:1.35}
+.result.many:not(:empty){max-width:min(66cqw,620px);padding:4px 14px;font-size:.8125rem;line-height:1.35;animation:none}
+.result.many .fresh{animation:rise .3s .5s ease-out backwards}      /* once the last card has landed */
+.result .later{color:var(--faint)}
 .count{font-variant-numeric:tabular-nums}
 .idle,.halt{padding:7px 16px;border-radius:99px;background:#0006;color:#C9D6CE;font-size:.875rem}
 .idle{max-width:min(60cqw,360px)}
@@ -234,7 +251,8 @@ header{grid-column:1/-1;display:flex;align-items:center;gap:4px;height:56px;padd
 .seat.shown:not(.me,.four) .hole{height:calc(var(--w)*1.36 + 5px)}
 .seat.out .hole{opacity:.45}
 .plate,.plate:hover:not(:disabled){position:relative;width:100%;border-color:var(--edge);border-radius:var(--r-l);background:#141816;box-shadow:var(--lift);padding:4px 6px 7px;text-align:center;font-weight:400;line-height:1.3;overflow:hidden}
-.plate:hover:not(:disabled){background:var(--hover)}
+@media (hover:hover) and (pointer:fine){.plate:hover:not(:disabled){background:var(--hover)}}
+.plate:is(:active,.press):not(:disabled){background:var(--active)}
 .plate b{display:block;font-size:.8125rem;font-weight:500;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .plate .bot{font:500 .85em var(--mono);color:var(--faint);letter-spacing:-.05em}
 .plate .bot::before{content:'>_ '}
@@ -317,13 +335,13 @@ header{grid-column:1/-1;display:flex;align-items:center;gap:4px;height:56px;padd
 #actions .choices button{min-height:52px;padding:8px 6px;border-radius:var(--r-l);font-size:.9375rem;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums}
 #actions .choices button:not(.main,:disabled,.armed){border-color:var(--edge)}
 #actions .choices .call:not(:disabled,.armed){color:var(--white)}
-#actions .choices button:active:not(:disabled){transform:translateY(1px)}
+#actions .choices .armed:is(:active,.press):not(:disabled){background:color-mix(in srgb,var(--red) 82%,#000)}
 #actions .vote{position:relative;padding-bottom:12px}
 #actions .vote .choices{width:100%}
 #actions .vote .timer{border-radius:9px}
 #actions .choices .armed{background:var(--red);border-color:transparent;color:#2A0604}
 .ahead button{display:flex;align-items:center;gap:10px;min-height:44px;color:var(--muted)}
-.ahead button::before{content:"";width:16px;height:16px;border-radius:5px;box-shadow:inset 0 0 0 1.5px var(--faint)}
+.ahead button::before{content:"";width:16px;height:16px;border-radius:5px;box-shadow:inset 0 0 0 1.5px var(--faint);transition:background-color .18s,box-shadow .18s}
 .ahead button[aria-pressed=true]{border-color:color-mix(in srgb,var(--accent) 50%,transparent);color:var(--white)}
 .ahead button[aria-pressed=true]::before{background:var(--accent);box-shadow:inset 0 0 0 4px var(--accent),inset 0 0 0 9px var(--on-accent)}
 /* floats over the table, centred above the buttons and below the board, so nothing underneath has to move */
@@ -350,7 +368,8 @@ header{grid-column:1/-1;display:flex;align-items:center;gap:4px;height:56px;padd
 aside{display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--line);background:var(--panel);overflow:hidden}
 .tabs{flex:none;display:flex;padding:0 12px;border-bottom:1px solid var(--line)}
 .tabs button{position:relative;flex:1;height:44px;padding:0 4px;border:0;border-radius:0;background:none;color:var(--muted);font-size:.8125rem}
-.tabs button:hover:not(:disabled){background:none;color:var(--ink)}
+@media (hover:hover) and (pointer:fine){.tabs button:hover:not(:disabled){background:none;color:var(--ink)}}
+.tabs button:is(:active,.press):not(:disabled){background:none;color:var(--white)}
 .tabs button[aria-selected=true]{color:var(--white);box-shadow:inset 0 -2px var(--accent)}
 .tabs button:focus-visible{outline-offset:-6px;border-radius:var(--r-m)}
 .dot{position:absolute;top:10px;right:8px;width:7px;height:7px;border-radius:50%;background:var(--accent)}
@@ -394,9 +413,12 @@ aside{display:flex;flex-direction:column;min-height:0;border-left:1px solid var(
 .rows .has{margin:0 8px 0 12px;color:var(--ink);font-size:.8125rem;font-weight:500;line-height:1.3;font-variant-numeric:tabular-nums;text-align:right}
 #options .rows .row>button,.rows .gap{flex:none;width:32px;min-height:32px;padding:0}
 #options .rows .row>button{border-color:transparent;background:none;color:var(--faint);font-size:1.25rem;font-weight:400;line-height:1}
-#options .rows .row>button:hover{background:var(--active);color:var(--white)}
+@media (hover:hover) and (pointer:fine){#options .rows .row>button:hover{background:var(--active);color:var(--white)}}
 #options .rows .row>button[aria-expanded=true]{background:var(--accent);color:var(--on-accent)}
-#options .rows .row>button.fold:hover{background:color-mix(in srgb,var(--red) 18%,transparent);color:var(--red)}
+@media (hover:hover) and (pointer:fine){#options .rows .row>button.fold:hover{background:color-mix(in srgb,var(--red) 18%,transparent);color:var(--red)}}
+#options .rows .row>button:is(:active,.press){background:var(--active);color:var(--white)}
+#options .rows .row>button[aria-expanded=true]:is(:active,.press){background:color-mix(in srgb,var(--accent) 82%,#000);color:var(--on-accent)}
+#options .rows .row>button.fold:is(:active,.press){background:color-mix(in srgb,var(--red) 28%,transparent);color:var(--red)}
 .rows .bot::before{content:">_ ";color:var(--faint);font:500 .75rem var(--mono);letter-spacing:-.05em}
 .give{display:grid;grid-template-columns:1fr auto;gap:8px;padding:4px 14px 14px}
 .give .join{grid-column:1/-1}
@@ -407,7 +429,8 @@ aside{display:flex;flex-direction:column;min-height:0;border-left:1px solid var(
 #options .switch,#options .switch:hover{padding:4px 0;border:0;background:none;color:inherit}
 .switch i{flex:none;width:36px;height:20px;padding:2px;border-radius:99px;background:var(--active);transition:background-color .15s}
 .switch i::before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:var(--muted);transition:transform .15s,background-color .15s}
-.switch:hover i::before{background:var(--ink)}
+@media (hover:hover) and (pointer:fine){.switch:hover i::before{background:var(--ink)}}
+.switch:is(:active,.press) i::before{background:var(--ink)}
 .switch[aria-checked=true] i{background:var(--accent)}
 .switch[aria-checked=true] i::before{background:var(--on-accent);transform:translateX(16px)}
 .keys{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:.75rem;color:var(--faint)}
@@ -454,19 +477,48 @@ kbd{margin-right:6px;padding:1px 6px;border-radius:5px;background:var(--raised);
   /* the board stays put and the line grows upward, narrow enough to pass between the side seats */
   .line{position:absolute;bottom:calc(100% + 10px);left:50%;transform:translateX(-50%);flex-direction:column;gap:8px;width:max-content}
   .board,.board:has(.hit){gap:4px}
-  #centre:has(.runs){top:44%;--w:clamp(28px,8.4cqw,52px)}
-  .result.many:not(:empty){max-width:40cqw;font-size:.72rem}
+  #centre:has(.runs){top:46.5%;--w:clamp(28px,8.4cqw,52px)}
+  .result.many:not(:empty){max-width:43cqw;padding:4px 10px;font-size:.72rem}
+  .result.many b:not(.sum){display:inline-block;max-width:8ch;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
   .result .with{display:none}      /* the winner's plate names the hand */
   .card.hit{box-shadow:0 0 0 2px var(--gold)}
   #actions{margin:0;padding:8px 12px calc(12px + env(safe-area-inset-bottom));gap:10px}
-  aside,.wide aside{position:fixed;z-index:4;left:0;right:0;top:56px;bottom:98px;border:0;display:none}
-  #game.sheet aside{display:flex}
+  aside,.wide aside{position:fixed;z-index:4;left:0;right:0;top:56px;bottom:98px;border:0;display:flex;visibility:hidden;opacity:0;transform:translateY(20px);transition:opacity .18s,transform .22s ease-out,visibility 0s .22s}
+  #game.sheet aside{visibility:visible;opacity:1;transform:none;transition-delay:0s}
   .sheet-top{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:12px 16px 4px}
   .sheet-top button{min-height:44px;padding:4px 2px;white-space:nowrap;font-size:.8125rem}
   #chat button,#chat input{min-height:44px}
+  #game.sheet~#toast{top:auto;bottom:112px}      /* clear of the menu's buttons and tabs */
   .sheet-top .call:not(:disabled){color:var(--ink)}
-  #options .rows .row>button,.rows .gap{width:40px;min-height:40px}
+  #options .rows .row>button,.rows .gap{width:44px;min-height:44px}
 }
+/* a finger needs bigger targets than a mouse */
+@media (pointer:coarse){
+  .field .join,.field input:not([type=radio]),#options .row>button,#options .give .main,#options .row input,#options section>button,#options .join,.give .join button{min-height:44px}
+  .hello button{min-height:44px;padding-inline:12px}
+  .ph-filters button,.pf-switch button,.ph-nav,.pf-close{min-height:40px}
+  .raise-parts button{min-height:44px}
+  .raise-top button{width:44px;height:44px}
+  #chips .link{min-height:32px}
+  #options .switch{min-height:48px}
+  .raise-slide input{height:36px;--track:linear-gradient(var(--accent),var(--accent)) 0/calc(14px + var(--at,0)*(100% - 28px)) 100% no-repeat var(--active)}
+  .raise-slide input::-webkit-slider-thumb{width:28px;height:28px;margin-top:-12px}
+  .raise-slide input::-moz-range-thumb{width:28px;height:28px}
+}
+/* a pull on the table must not reload the page */
+html:has(#game:not([hidden])){overscroll-behavior:none}
+/* movement: small, quick, and only for people who want it */
+@media (prefers-reduced-motion:no-preference){
+  button:not(.link,.switch,.ph-row,.plate,[role=tab]):is(:active,.press):not(:disabled),.join>label:is(:active,.press){transform:scale(.96)}
+  :is(.plate,.ph-row):is(:active,.press){transform:scale(.985)}
+  .raise-box:not([hidden]),#toast:not([hidden]),#offline:not([hidden]),#actions>.choices{animation:come .2s ease-out}
+  [role=tabpanel]:not([hidden]){animation:fade .18s ease-out}
+  :is(.pf-dialog,.an-dialog){opacity:0;translate:0 20px;transition:opacity .18s,translate .22s ease-out,display .22s allow-discrete,overlay .22s allow-discrete}
+  :is(.pf-dialog,.an-dialog)[open]{opacity:1;translate:0 0}
+  @starting-style{:is(.pf-dialog,.an-dialog)[open]{opacity:0;translate:0 20px}}
+}
+@keyframes come{from{opacity:0;translate:0 10px}}
+@keyframes fade{from{opacity:0}}
 @media (max-height:720px){
   #actions>.raise-box{padding:10px 14px 12px;gap:8px}
   .raise-amount button,#actions .raise-box input[type=number]{height:40px}
@@ -482,17 +534,21 @@ kbd{margin-right:6px;padding:1px 6px;border-radius:5px;background:var(--raised);
   .does{margin-bottom:5px}
   #centre{gap:13px}
   /* three runs are tall, so the results go beside them */
-  #centre:has(.runs){top:47%;grid-auto-flow:column;align-items:center;gap:20px}
+  #centre:has(.runs){top:46.5%;--w:clamp(28px,min(6.2cqw,7.2cqh),58px);grid-auto-flow:column;align-items:center;gap:20px}
   #centre:has(.runs) .line{order:1}
   .result.many .with{display:none}
 }
 /* a small phone: with four or seven seats the gaps are too short for a big board, so it sits between the side seats */
 @container (max-height:560px) and (max-width:620px){
+  #centre:has(.runs){top:47.5%;--w:clamp(26px,7.6cqw,46px)}
+  #centre:has(.fan){--w:clamp(24px,6.7cqw,40px)}
+  #centre:has(.runs) .line{bottom:calc(100% + 6px)}
+  .result.many:not(:empty){padding:3px 8px;font-size:.6875rem;line-height:1.3}
   #stage:is([data-seats="4"],[data-seats="7"]) #centre:not(:has(.runs)){top:47%;--w:8.6cqw}
   #stage:is([data-seats="4"],[data-seats="7"]) .result:not(.many,:empty){max-width:44cqw;font-size:.75rem}
 }
 @container (max-height:520px) and (max-width:620px){.seat:not(.me) .plate .hud,.seat:not(.me) .plate:has(.hand) .stack{display:none}}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{transition:none!important}
-  .card.new,.drift,.boat,.smoke,.s1,.result{animation:none!important}
+  .card.new,.drift,.boat,.smoke,.s1,.result,.result.many .fresh{animation:none!important}
 }

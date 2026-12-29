@@ -206,11 +206,11 @@ $('fan')?.append(...['Th', 'Js', 'Qd', 'Kc', 'Ah'].map(c => card(c)));
 let state = null, loopId = 0, poll = null;
 let deadline = null;            // when the player to act runs out of time
 let nextAt = null, lap = null, lapKey = '';      // when the next hand starts, and the green line that shows it
-let seenBoard, seenTurn, seenVote, reminded, cheered, centreKey, actionKey, chipsKey;
+let seenBoard, seenRuns, seenTurn, seenVote, reminded, cheered, centreKey, actionKey, chipsKey;
 let seats, panel, shownLog, ahead, auto;
 
 function freshTable() {
-  seenBoard = 0;
+  seenBoard = seenRuns = 0;
   seenTurn = seenVote = reminded = cheered = shownLog = panel = ahead = auto = null;
   centreKey = actionKey = chipsKey = '';
   seats = new Map();
@@ -332,7 +332,7 @@ function drawLap(s) {
 }
 
 function drawCentre(s) {
-  const key = JSON.stringify([s.phase, s.paused, s.resuming, s.hand_no, s.pot, s.board, s.boards, s.result, s.running, s.seats.length < 2]);
+  const key = JSON.stringify([s.phase, s.paused, s.resuming, s.hand_no, s.pot, s.board, s.boards, s.won, s.result, s.running, s.seats.length < 2]);
   if (key === centreKey) return;
   centreKey = key;
   if (s.phase === 'waiting') {
@@ -342,23 +342,26 @@ function drawCentre(s) {
   }
   const winners = s.seats.filter(x => x.won && x.best.length);
   const best = new Set(s.phase === 'done' ? winners.flatMap(x => x.best) : []);
-  const runs = s.boards?.length ? s.boards : null, wins = s.result?.runs || [];     // the board dealt more than once
+  const runs = s.boards?.length ? s.boards : null, wins = (s.result ? s.result.runs : s.won) || [];     // the board dealt more than once
   const dealt = runs ? (runs.length - 1) * 5 + s.board.length : s.board.length;
   if (dealt < seenBoard) seenBoard = 0;
   const draw = (c, i, hit) => card(c, (i >= seenBoard ? 'new ' : '') + (hit ? 'hit' : ''));
   const cards = !runs ? s.board.map((c, i) => draw(c, i, best.has(c)))
     : [0, 1, 2, 3, 4].map(i => i < s.shared ? draw(runs[0][i], i, wins.some(w => w.cards.includes(runs[0][i])))
-      : h('div', { class:'stack' }, Array.from({ length:s.runs }, (_, k) => {
+      : h('div', { class:s.runs > 2 ? 'stack fan' : 'stack' }, Array.from({ length:s.runs }, (_, k) => {
         const c = runs[k]?.[i];
         return c ? draw(c, k * 5 + i, wins[k]?.cards.includes(c)) : h('div', { class:'card blank' });
       })));
   seenBoard = dealt;
-  const lines = !s.result ? [] : wins.length ? wins.map((w, k) => runLine(s, w.wins, k)) : s.result.pots.map((p, i) => {
+  // Every run has its line from the start, so nothing moves when one is won
+  const lines = runs && (s.won || s.result) ? Array.from({ length:s.runs }, (_, k) => wins[k] ? runLine(s, wins[k].wins, k, k >= seenRuns)
+    : h('div', { class:'later', text:`Run ${k + 1}: ${k < runs.length ? 'dealing' : 'to come'}` })) : !s.result ? [] : s.result.pots.map((p, i) => {
     const who = p.winners.map(w => nameAt(s, w)).join(' and ');
     const pot = s.result.pots.length === 1 ? '' : i ? `Side pot ${i}: ` : 'Main pot: ';
     return h('div', null, pot, h('b', { text:who }), p.winners.length > 1 ? ' split ' : ' wins ', h('b', { class:'sum', text:amt(p.amount) }),
       p.hand && h('span', { class:'with', text:` with ${p.hand.toLowerCase()}` }));
   });
+  seenRuns = wins.length;
   // One line above the board, whatever is going on, so the middle never outgrows the space between the seats
   $('centre').replaceChildren(
     h('div', { class:'line' },
@@ -369,11 +372,11 @@ function drawCentre(s) {
 }
 
 // Who won one of several runs. With side pots there can be winners with different hands.
-function runLine(s, wins, k) {
+function runLine(s, wins, k, fresh) {
   const sum = n => h('b', { class:'sum', text:amt(n) }), who = i => h('b', { text:nameAt(s, i) });
   if (wins.some(w => w[2] !== wins[0][2]))
-    return h('div', null, `Run ${k + 1}: `, wins.flatMap(([i, chips], n) => [n ? ', ' : '', who(i), ' wins ', sum(chips)]));
-  return h('div', null, `Run ${k + 1}: `, wins.flatMap(([i], n) => [n ? ' and ' : '', who(i)]), wins.length > 1 ? ' split ' : ' wins ',
+    return h('div', { class:fresh && 'fresh' }, `Run ${k + 1}: `, wins.flatMap(([i, chips], n) => [n ? ', ' : '', who(i), ' wins ', sum(chips)]));
+  return h('div', { class:fresh && 'fresh' }, `Run ${k + 1}: `, wins.flatMap(([i], n) => [n ? ' and ' : '', who(i)]), wins.length > 1 ? ' split ' : ' wins ',
     sum(wins.reduce((all, w) => all + w[1], 0)), h('span', { class:'with', text:` with ${wins[0][2].toLowerCase()}` }));
 }
 
@@ -575,13 +578,19 @@ function playAhead(s) {
   return true;
 }
 
+// Lights the chosen button in place, so it can fade instead of being swapped for a new one.
+function markPlan() {
+  for (const b of $('actions').querySelectorAll('[data-key^="plan-"]'))
+    b.setAttribute('aria-pressed', b.dataset.key === 'plan-' + ahead?.kind);
+}
+
 function planButtons(s) {
   const price = owed(s), all = price === mine(s).stack;
   const choice = (kind, label) => h('button', {
     type:'button', 'data-key':'plan-' + kind, 'aria-pressed':String(ahead?.kind === kind),
     onclick() {
       ahead = ahead?.kind === kind ? null : { kind, price, hand:s.hand_no, street:s.street };
-      drawActions(state);
+      markPlan();
     }
   }, label);
   return h('div', { class:'ahead', role:'group', 'aria-label':'Choose before your turn' },
@@ -649,13 +658,14 @@ function drawActions(s) {
   const turnKey = JSON.stringify([s.hand_no, s.seq]);
   const keep = s.paused && s.turn === s.me && actionKey === turnKey;      // paused in the middle of my decision
   const key = rules || keep ? turnKey : JSON.stringify([s.phase, s.paused, s.resuming, s.seq, s.turn, auto, s.hint, p.stack, p.sitout, p.topup, p.extra,
-    p.shown, p.in_hand, !!s.next, s.running, s.host, s.seats.length, s.vote?.chosen, s.boards?.length, plan && [owed(s), ahead?.kind]]);
+    p.shown, p.in_hand, !!s.next, s.running, s.host, s.seats.length, s.vote?.chosen, s.boards?.length, s.won?.length, inBB, plan && owed(s)]);
   const box = $('actions');
   if (key !== actionKey) {
     actionKey = key;
     if (rules) box.replaceChildren(...decision(s, rules)); else drawWaiting(s, p, plan, box);
     box.dataset.paused = '';
   }
+  markPlan();
   if (key === turnKey) freeze(box, !!s.paused);
 }
 
@@ -720,7 +730,7 @@ function drawWaiting(s, p, plan, box) {
   else if (s.resuming) text = 'The server restarted. Play carries on once everyone is back.';
   else if (s.turn === s.me) text = 'Playing the choice you made';
   else if (s.phase === 'betting') text = `Waiting for ${nameAt(s, s.turn)}`;
-  else if (s.phase === 'runout') text = s.boards?.length ? `All in. Dealing run ${s.boards.length} of ${s.runs}` : 'All in. Dealing the rest of the board';
+  else if (s.phase === 'runout') text = s.boards?.length ? `All in for ${amt(s.pot)}. ${s.won?.length === s.boards.length ? `Run ${s.boards.length} is over` : `Dealing run ${s.boards.length} of ${s.runs}`}` : 'All in. Dealing the rest of the board';
   else if (s.next) text = 'Next hand in ';
   else if (s.phase === 'done') text = s.running ? 'Waiting for another player with chips' : 'The game stops here';
   else if (s.seats.length < 2) text = 'Tap Invite and send the link to your friends';
@@ -1158,6 +1168,19 @@ $('sound').onclick = () => {
   store.set('rh.sound', soundOn ? 'on' : 'off');
   drawSound();
 };
+// Browsers differ on when a touched button looks pressed, and skip it for quick taps, so the page does it itself.
+let pressed = null, pressTimer;
+const press = (el, wait, on) => { clearTimeout(pressTimer); pressTimer = setTimeout(() => el.classList.toggle('press', on), wait); };
+addEventListener('pointerdown', e => {
+  pressed?.classList.remove('press');
+  pressed = e.pointerType === 'touch' ? e.target.closest?.('button,label') : null;
+  if (pressed) press(pressed, 40, true);      // a scroll that starts on a button cancels it first
+}, true);
+addEventListener('pointerup', () => { if (pressed) { pressed.classList.add('press'); press(pressed, 90, false); } }, true);
+addEventListener('pointercancel', () => { if (pressed) press(pressed, 0, false); }, true);
+// Focus rings are for the keyboard. A tap must not leave one behind.
+addEventListener('pointerdown', e => document.documentElement.classList.toggle('touch', e.pointerType === 'touch'), true);
+addEventListener('keydown', () => document.documentElement.classList.remove('touch'), true);
 for (const type of ['pointerdown', 'keydown'])
   addEventListener(type, () => { audio ??= new AudioContext(); if (audio.state !== 'running') audio.resume(); });
 

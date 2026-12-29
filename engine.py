@@ -18,6 +18,7 @@ OFFLINE_AFTER = 35      # seconds without hearing from a player's browser
 VOTE_SECONDS = 12       # to choose how many times to run an all-in
 TIMES = {1: 'once', 2: 'twice', 3: 'three times'}
 NEXT_HAND = 15          # between hands, unless the host starts the next one sooner
+RUN_PAUSE = 4           # to see who won a run before the next one is dealt
 COME_BACK = 15          # seconds to wait for the others after a restart
 BOTS = {'solver': 'Solver', 'rock': 'Rock', 'caller': 'Caller', 'maniac': 'Maniac'}     # style -> name
 
@@ -153,6 +154,7 @@ class Room:
         self.board, self.order, self.result = [], [], None
         self.vote = None              # seat -> times to run it (None until chosen), while that is open
         self.runs, self.boards = 1, []        # boards: finished runs before the one being dealt
+        self.scores = []              # who won each run that is over
         self.fork = 0                 # the street everyone was all in on, where each run starts
         self.moves = []               # (seat, kind, amount) in order, for the bots
         self.street = self.current_bet = self.raises = self.limpers = 0
@@ -704,44 +706,47 @@ class Room:
 
     # ---------- the end of a hand ----------
 
+    def score_run(self, showdown):
+        """Who wins the board just dealt. Every run plays for an equal part of each pot."""
+        run, live = len(self.scores), self.live()
+        rows, ranks, best, took = [], {}, {}, Counter()
+        if showdown:
+            for s in live:
+                ranks[s.i], best[s.i] = best_from(self.game, s.cards, self.board)
+                s.shown = True
+        for whole, eligible in self.pots():
+            amount = whole // self.runs + (run < whole % self.runs)
+            top = max((ranks[s.i] for s in eligible), default=None) if showdown else None
+            winners = [s for s in eligible if not showdown or ranks[s.i] == top]
+            share, odd = divmod(amount, len(winners))
+            for k, s in enumerate(winners):      # odd chips go left of the button first
+                took[s.i] += share + (k < odd)
+            rows.append({'amount': amount, 'winners': [s.i for s in winners],
+                         'hand': describe(top) if showdown else '',
+                         **({'run': run + 1} if self.runs > 1 else {})})
+        winners = [s for s in live if took[s.i]]
+        for s in winners:
+            hand = f' with {describe(ranks[s.i]).lower()}' if showdown else ''
+            label = f'Run {run + 1}: ' if self.runs > 1 else ''
+            self.say(f'{label}{s.name} wins {took[s.i]:,}{hand}.')
+        self.scores.append({'rows': rows, 'ranks': ranks, 'best': best, 'took': took, 'view': {
+            'wins': [[s.i, took[s.i], describe(ranks[s.i])] for s in winners],
+            'cards': sorted({c for s in winners for c in best[s.i]})} if self.runs > 1 else None})
+
     def finish(self, showdown):
         self.refund()
-        live, pots = self.live(), self.pots()
-        boards = [*self.boards, self.board]
-        rows, runs, ranks, runs_won = [], [], {}, Counter()
-        for run, board in enumerate(boards):
-            best, took = {}, Counter()
-            if showdown:
-                for s in live:
-                    ranks[s.i], best[s.i] = best_from(self.game, s.cards, board)
-                    s.shown = True
-            for whole, eligible in pots:         # every run plays for an equal part of each pot
-                amount = whole // len(boards) + (run < whole % len(boards))
-                top = max((ranks[s.i] for s in eligible), default=None) if showdown else None
-                winners = [s for s in eligible if not showdown or ranks[s.i] == top]
-                share, odd = divmod(amount, len(winners))
-                for k, s in enumerate(winners):      # odd chips go left of the button first
-                    took[s.i] += share + (k < odd)
-                rows.append({'amount': amount, 'winners': [s.i for s in winners],
-                             'hand': describe(top) if showdown else '',
-                             **({'run': run + 1} if len(boards) > 1 else {})})
-            for s in live:
-                s.won += took[s.i]
-                if took[s.i]:
-                    runs_won[s.i] += 1
-                    hand = f' with {describe(ranks[s.i]).lower()}' if showdown else ''
-                    label = f'Run {run + 1}: ' if len(boards) > 1 else ''
-                    self.say(f'{label}{s.name} wins {took[s.i]:,}{hand}.')
-            if len(boards) > 1:
-                runs.append({'wins': [[s.i, took[s.i], describe(ranks[s.i])] for s in live if took[s.i]],
-                             'cards': sorted({c for s in live if took[s.i] for c in best[s.i]})})
-            elif showdown:
-                for s in live:
-                    s.best = best[s.i]
+        self.score_run(showdown)
+        live, boards, last = self.live(), [*self.boards, self.board], self.scores[-1]
+        ranks = last['ranks']
+        rows = [row for score in self.scores for row in score['rows']]
+        runs = [score['view'] for score in self.scores] if len(boards) > 1 else []
         for s in live:
+            s.won = sum(score['took'][s.i] for score in self.scores)
             s.stack += s.won
             if runs:
-                s.summary = f'Won {runs_won[s.i]} of {len(boards)} runs'
+                s.summary = f"Won {sum(score['took'][s.i] > 0 for score in self.scores)} of {len(boards)} runs"
+            elif showdown:
+                s.best = last['best'][s.i]
         self.result = {'pots': rows, 'total': sum(r['amount'] for r in rows), 'runs': runs}
 
         self.record.update(
@@ -831,6 +836,9 @@ class Room:
                     self.next_run()
                 self.deal_street()
                 self.next_at = now + 1.4
+                if self.street == 3 and len(self.boards) + 1 < self.runs:
+                    self.score_run(showdown=True)
+                    self.next_at = now + RUN_PAUSE
         elif self.phase == 'done' and now >= self.next_at:
             self.start_hand()
         elif self.phase == 'waiting' and self.running and len(self.ready()) >= 2:
@@ -946,6 +954,7 @@ class Room:
             'me': me.i, 'running': self.running, 'phase': self.phase, 'street': self.street,
             'board': list(self.board), 'runs': self.runs,
             'boards': [*self.boards, list(self.board)] if self.runs > 1 else [], 'shared': self.shared(),
+            'won': [score['view'] for score in self.scores] if self.runs > 1 else [],
             'vote': self.vote and {
                 'left': self.frozen.get('next_at', 0) if self.paused else max(0, self.next_at - now),
                 'limit': VOTE_SECONDS, 'chosen': self.vote},

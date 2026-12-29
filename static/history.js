@@ -161,7 +161,7 @@
     };
     ui.listView = h('div', null, ui.filters, ui.list);
     ui.detailView = h('div', { hidden: true }, h('div', { class: 'ph-bar' }, ui.back, ui.older, ui.newer), ui.body);
-    ui.panel.replaceChildren(ui.note, ui.listView, ui.detailView);
+    ui.panel.replaceChildren(ui.listView, ui.note, ui.detailView);
     // Opening the tab (or coming back to it) catches up on anything missed.
     new MutationObserver(() => {
       if (!visible()) return;

@@ -867,6 +867,30 @@ class Runs(unittest.TestCase):
         self.assertEqual((hand['board'], len(hand['boards']), hand['shared']), ('2c 3d 7h 9s Js'.split(), 2, 0))
         self.assertEqual([(p['run'], p['winners']) for p in hand['pots']], [(1, ['P0']), (2, ['P1'])])
 
+    def test_each_run_shows_its_winner_before_the_next_is_dealt(self):
+        deck = deck_for(['Kc Kd', 'Ac Ad'], '2c 3d 7h 9s Js Kh 4d 8h Tc 5s')
+        r = self.all_in(deck=deck)
+        for p in ('p0', 'p1'):
+            r.choose_runs(p, 2)
+        self.assertEqual(r.view('p0')['won'], [])
+        while len(r.board) < 5:
+            self.assertEqual(r.view('p0')['won'], [])
+            r.now = r.next_at
+            r.tick()
+        won = r.view('p1')['won']
+        self.assertEqual([x['wins'] for x in won], [[[0, 1000, 'Pair of aces']]])
+        self.assertEqual((r.phase, r.view('p0')['result'], r.next_at - r.now), ('runout', None, 4))
+        self.assertEqual([s.stack for s in r.seats.values()], [0, 0])          # paid when every run is over
+        self.assertIn('Run 1: P0 wins 1,000', r.log[-1]['text'])
+        r.snapshot()
+        r.now += 3
+        r.tick()
+        self.assertEqual(len(r.boards), 0)
+        run_out(r)
+        self.assertEqual(r.view('p0')['won'], r.result['runs'])
+        self.assertEqual((r.result['runs'][0], len(r.result['runs'])), (won[0], 2))
+        self.assertEqual(sum('Run 1: P0 wins' in e['text'] for e in r.log), 1)
+
     def test_runs_share_the_cards_already_out(self):
         r = table([1000, 1000], button=0)
         r.act('p0', 'call')
