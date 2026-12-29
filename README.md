@@ -4,6 +4,10 @@ A private poker table for you and your friends, played in the browser. Play chip
 
 ![Six players at the table](preview/six-wide-bb.png)
 
+| Your stats | Adding bots |
+|---|---|
+| ![The stats page](preview/stats.png) | ![A table with five bots](preview/bots.png) |
+
 - **No-limit hold'em and pot-limit Omaha**, up to nine players, on laptops and phones
 - **Player stats:** VPIP, PFR, 3-bet, C-bet, fold to C-bet, steals, showdowns and more, for each table and for all time
 - **Your stats:** a private page that finds the habits costing you chips and says what to do about them, with your results over time, all-in luck, seats, starting hands, opponents, and big hands to go back over
